@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "TauriTavern",
-  "version": "2.5.1",
-  "identifier": "com.tauritavern.client",
+  "productName": "AppleTavern",
+  "version": "1.0.0",
+  "identifier": "com.appletavern.ios",
   "build": {
     "beforeBuildCommand": {
       "script": "node scripts/tauri-before-build.mjs",
@@ -13,7 +13,7 @@
       "cwd": "../../.."
     },
     "devUrl": "http://localhost:1430",
-    "frontendDist": "../../../src",
+    "frontendDist": "../../../app-dist",
     "removeUnusedCommands": true
   },
   "app": {
@@ -22,7 +22,7 @@
       {
         "label": "main",
         "create": false,
-        "title": "TauriTavern",
+        "title": "苹果酒馆",
         "width": 1280,
         "height": 800,
         "minWidth": 800,
@@ -49,52 +49,13 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "../../../default/": "default/",
-      "../../../src/scripts/templates/": "frontend-templates/"
-    },
-    "linux": {
-      "appimage": {
-        "bundleMediaFramework": true,
-        "files": {
-          "/usr/share/metainfo/com.tauritavern.client.metainfo.xml": "bundle/linux/com.tauritavern.client.metainfo.xml"
-        }
-      },
-      "deb": {
-        "depends": [
-          "libdbus-1-3",
-          "gstreamer1.0-plugins-base",
-          "gstreamer1.0-plugins-good"
-        ],
-        "desktopTemplate": "bundle/linux/TauriTavern.desktop",
-        "files": {
-          "/usr/share/metainfo/com.tauritavern.client.metainfo.xml": "bundle/linux/com.tauritavern.client.metainfo.xml"
-        }
-      },
-      "rpm": {
-        "compression": {
-          "type": "zstd",
-          "level": 12
-        },
-        "depends": [
-          "libdbus-1.so.3()(64bit)",
-          "gstreamer1(element-appsink)()(64bit)",
-          "gstreamer1(element-autoaudiosink)()(64bit)"
-        ],
-        "desktopTemplate": "bundle/linux/TauriTavern.desktop",
-        "files": {
-          "/usr/share/metainfo/com.tauritavern.client.metainfo.xml": "bundle/linux/com.tauritavern.client.metainfo.xml"
-        }
-      }
+      "../../../default/": "default/"
     },
     "macOS": {
       "infoPlist": "Info.macos.plist"
     },
     "iOS": {
-      "minimumSystemVersion": "15.0",
-      "developmentTeam": "Y82Q3U47CB"
-    },
-    "android": {
-      "minSdkVersion": 26
+      "minimumSystemVersion": "15.0"
     }
   }
 }

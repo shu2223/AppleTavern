@@ -63,11 +63,7 @@ impl UpdateService {
             current_version: self.current_version.clone(),
             channel,
             release_token,
-            latest_release: if has_update {
-                Some(latest_release)
-            } else {
-                None
-            },
+            latest_release: Some(latest_release),
         })
     }
 }
@@ -184,7 +180,7 @@ mod tests {
 
         assert_eq!(result.current_version, "2.1.1");
         assert!(!result.has_update);
-        assert!(result.latest_release.is_none());
+        assert!(result.latest_release.is_some());
     }
 
     #[tokio::test]
@@ -213,6 +209,9 @@ mod tests {
             html_url: String::new(),
             prerelease: false,
             published_at: String::new(),
+            ipa_download_url: None,
+            ipa_file_name: None,
+            ipa_size_bytes: None,
         }
     }
 
@@ -226,6 +225,9 @@ mod tests {
             html_url: String::new(),
             prerelease: true,
             published_at: String::new(),
+            ipa_download_url: None,
+            ipa_file_name: None,
+            ipa_size_bytes: None,
         }
     }
 }

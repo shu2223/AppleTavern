@@ -4,6 +4,8 @@
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleDisplayName</key>
+	<string>苹果酒馆</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -15,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.5.1</string>
+	<string>1.0.0</string>
 	<key>CFBundleVersion</key>
-	<string>2.5.1</string>
+	<string>1.0.0</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -31,16 +33,8 @@
 	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
-	<key>NSCameraUsageDescription</key>
-	<string>TauriTavern uses the camera only to scan LAN Sync pairing QR codes between your devices.</string>
-	<key>NSLocalNetworkUsageDescription</key>
-	<string>TauriTavern uses Local Network access only for LAN Sync between your devices on the same Wi‑Fi.</string>
-	<key>NSBonjourServices</key>
-	<array>
-		<string>_tauritavern._tcp</string>
-	</array>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>TauriTavern saves images to your photo library only when you choose to save an image.</string>
+	<string>苹果酒馆仅在您主动保存图片时访问相册。</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>
@@ -71,7 +65,7 @@
 	<array>
 		<dict>
 			<key>UTTypeIdentifier</key>
-			<string>com.tauritavern.client.jsonl</string>
+			<string>com.appletavern.ios.jsonl</string>
 			<key>UTTypeDescription</key>
 			<string>JSON Lines</string>
 			<key>UTTypeConformsTo</key>
@@ -88,7 +82,7 @@
 		</dict>
 		<dict>
 			<key>UTTypeIdentifier</key>
-			<string>com.tauritavern.client.tar-archive</string>
+			<string>com.appletavern.ios.tar-archive</string>
 			<key>UTTypeDescription</key>
 			<string>Tar Archive</string>
 			<key>UTTypeConformsTo</key>
@@ -105,7 +99,7 @@
 		</dict>
 		<dict>
 			<key>UTTypeIdentifier</key>
-			<string>com.tauritavern.client.gzip-archive</string>
+			<string>com.appletavern.ios.gzip-archive</string>
 			<key>UTTypeDescription</key>
 			<string>Gzip Archive</string>
 			<key>UTTypeConformsTo</key>

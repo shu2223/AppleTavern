@@ -10,11 +10,18 @@ use tt_domain::models::update::{ReleaseInfo, UpdateChannel};
 use tt_ports::repositories::update_repository::UpdateRepository;
 
 const GITHUB_API_LATEST_RELEASE: &str =
-    "https://api.github.com/repos/Darkatse/TauriTavern/releases/latest";
+    "https://api.github.com/repos/shu2223/AppleTavern/releases/latest";
 const GITHUB_API_CANARY_RELEASE: &str =
-    "https://api.github.com/repos/Darkatse/TauriTavern/releases/tags/Canary";
+    "https://api.github.com/repos/shu2223/AppleTavern/releases/tags/Canary";
 const GITHUB_API_CANARY_COMMIT: &str =
-    "https://api.github.com/repos/Darkatse/TauriTavern/commits/Canary";
+    "https://api.github.com/repos/shu2223/AppleTavern/commits/Canary";
+
+#[derive(Debug, Deserialize)]
+struct GitHubReleaseAsset {
+    name: String,
+    browser_download_url: String,
+    size: u64,
+}
 
 #[derive(Debug, Deserialize)]
 struct GitHubRelease {
@@ -24,6 +31,8 @@ struct GitHubRelease {
     html_url: String,
     prerelease: bool,
     published_at: Option<String>,
+    #[serde(default)]
+    assets: Vec<GitHubReleaseAsset>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -113,6 +122,11 @@ impl UpdateRepository for GitHubUpdateRepository {
             None
         };
 
+        let ipa_asset = response
+            .assets
+            .into_iter()
+            .find(|asset| asset.name.to_ascii_lowercase().ends_with(".ipa"));
+
         Ok(ReleaseInfo {
             tag_name: response.tag_name,
             version,
@@ -122,6 +136,9 @@ impl UpdateRepository for GitHubUpdateRepository {
             html_url: response.html_url,
             prerelease: response.prerelease,
             published_at: response.published_at.unwrap_or_default(),
+            ipa_download_url: ipa_asset.as_ref().map(|a| a.browser_download_url.clone()),
+            ipa_file_name: ipa_asset.as_ref().map(|a| a.name.clone()),
+            ipa_size_bytes: ipa_asset.map(|a| a.size),
         })
     }
 }

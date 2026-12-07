@@ -1,19 +1,15 @@
 {
-  "extends": "./tsconfig.host.json",
   "compilerOptions": {
-    "jsx": "react-jsx",
-    "isolatedModules": true,
+    "target": "ES2022",
     "module": "ESNext",
-    "tsBuildInfoFile": ".cache/tsconfig.ui.tsbuildinfo",
-    "verbatimModuleSyntax": true,
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
     "allowImportingTsExtensions": true,
-    "types": ["react", "react-dom"]
+    "isolatedModules": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"]
   },
-  "include": [
-    "src/types.d.ts",
-    "src/scripts/extensions/agent-system/src/**/*.ts",
-    "src/scripts/extensions/agent-system/src/**/*.tsx",
-    "src/scripts/tauri/setting/**/*.ts",
-    "src/scripts/tauri/setting/**/*.tsx"
-  ]
+  "include": ["app/**/*.ts", "app/**/*.tsx"]
 }

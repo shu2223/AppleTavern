@@ -19,11 +19,6 @@ fn main() {
 
     // These are the frontend/resource directories that feed generated Rust artifacts.
     println!("cargo:rerun-if-changed=../../../default/content");
-    println!("cargo:rerun-if-changed=../../../default/skills");
-    if needs_embedded_resources {
-        println!("cargo:rerun-if-changed=../../../src/scripts/templates");
-        println!("cargo:rerun-if-changed=../../../src/scripts/extensions");
-    }
     println!("cargo:rerun-if-env-changed=GITHUB_REF_NAME");
     println!("cargo:rerun-if-env-changed=GITHUB_SHA");
     println!("cargo:rerun-if-env-changed=TAURITAVERN_BUILD_BRANCH");
@@ -159,7 +154,11 @@ fn generate_resource_artifacts(needs_embedded_resources: bool) -> Result<(), Box
     let mut embedded_resources = Vec::new();
     for root in ["content", "skills"] {
         let source_root = PathBuf::from("../../../default").join(root);
-        let mut files = collect_relative_files(&source_root, &source_root)?;
+        let mut files = if source_root.exists() {
+            collect_relative_files(&source_root, &source_root)?
+        } else {
+            Vec::new()
+        };
         files.sort();
         if root == "skills" {
             let mut digest = Sha256::new();
@@ -192,22 +191,6 @@ fn generate_resource_artifacts(needs_embedded_resources: bool) -> Result<(), Box
     if !needs_embedded_resources {
         return Ok(());
     }
-
-    let template_root = PathBuf::from("../../../src/scripts/templates");
-    let extension_root = PathBuf::from("../../../src/scripts/extensions");
-    let template_files = collect_relative_files(&template_root, &template_root)?;
-    embedded_resources.extend(
-        template_files
-            .iter()
-            .map(|relative| ResourceEntry {
-                virtual_path: format!("frontend-templates/{}", relative),
-                source_path: template_root.join(relative),
-            })
-            .collect::<Vec<_>>(),
-    );
-
-    let extension_template_resources = collect_extension_top_level_html(&extension_root)?;
-    embedded_resources.extend(extension_template_resources);
 
     embedded_resources.sort_by(|a, b| a.virtual_path.cmp(&b.virtual_path));
 
@@ -251,52 +234,6 @@ fn collect_relative_files(root: &Path, current: &Path) -> Result<Vec<String>, Bo
     }
 
     Ok(files)
-}
-
-fn collect_extension_top_level_html(root: &Path) -> Result<Vec<ResourceEntry>, Box<dyn Error>> {
-    let mut resources = Vec::new();
-
-    for extension_entry in fs::read_dir(root)? {
-        let extension_entry = extension_entry?;
-        let extension_type = extension_entry.file_type()?;
-        if !extension_type.is_dir() {
-            continue;
-        }
-
-        let extension_name = extension_entry.file_name().to_string_lossy().to_string();
-        let extension_path = extension_entry.path();
-
-        for file_entry in fs::read_dir(&extension_path)? {
-            let file_entry = file_entry?;
-            let file_type = file_entry.file_type()?;
-            if !file_type.is_file() {
-                continue;
-            }
-
-            let file_path = file_entry.path();
-            let is_html = file_path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .map(|ext| ext.eq_ignore_ascii_case("html"))
-                .unwrap_or(false);
-
-            if !is_html {
-                continue;
-            }
-
-            let file_name = match file_path.file_name() {
-                Some(name) => name.to_string_lossy().to_string(),
-                None => continue,
-            };
-
-            resources.push(ResourceEntry {
-                virtual_path: format!("frontend-extensions/{}/{}", extension_name, file_name),
-                source_path: file_path,
-            });
-        }
-    }
-
-    Ok(resources)
 }
 
 fn build_embedded_resources_source(resources: &[ResourceEntry]) -> Result<String, Box<dyn Error>> {

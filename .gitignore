@@ -33,6 +33,8 @@ FasTools.exe
 
 # Build artifacts
 release
+app-dist/
+build/
 .flatpak-build/
 .flatpak-builder/
 packaging/flatpak/build-identity.env

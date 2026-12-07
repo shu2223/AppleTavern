@@ -26,6 +26,15 @@ pub struct ReleaseInfo {
     pub prerelease: bool,
     /// 发布时间（ISO 8601）。
     pub published_at: String,
+    /// 最新苹果安装包下载地址（若有）。
+    #[serde(default)]
+    pub ipa_download_url: Option<String>,
+    /// 最新苹果安装包文件名（若有）。
+    #[serde(default)]
+    pub ipa_file_name: Option<String>,
+    /// 最新苹果安装包字节大小（若有）。
+    #[serde(default)]
+    pub ipa_size_bytes: Option<u64>,
 }
 
 /// 更新检查结果。
