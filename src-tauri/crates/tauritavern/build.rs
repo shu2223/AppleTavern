@@ -19,6 +19,7 @@ fn main() {
 
     // These are the frontend/resource directories that feed generated Rust artifacts.
     println!("cargo:rerun-if-changed=../../../default/content");
+    println!("cargo:rerun-if-changed=../../../app-dist");
     println!("cargo:rerun-if-env-changed=GITHUB_REF_NAME");
     println!("cargo:rerun-if-env-changed=GITHUB_SHA");
     println!("cargo:rerun-if-env-changed=TAURITAVERN_BUILD_BRANCH");

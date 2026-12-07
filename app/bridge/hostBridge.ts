@@ -919,4 +919,20 @@ export const hostBridge = {
     }
     await invoke('download_release_ipa', { url, fileName });
   },
+
+  async syncNativeBackdrop(isDark: boolean): Promise<void> {
+    if (!isTauriRuntime()) return;
+    const snap = await invoke<{ revision?: number } | null>('get_window_snapshot').catch(
+      () => null,
+    );
+    const windowRevision = typeof snap?.revision === 'number' ? snap.revision : 0;
+    const color: [number, number, number] = isDark ? [0, 0, 0] : [255, 255, 255];
+    await invoke('set_window_backdrop', {
+      request: {
+        windowRevision,
+        color,
+        wallpaper: { resourcePath: null, size: 'cover', position: 'center' },
+      },
+    }).catch(() => {});
+  },
 };

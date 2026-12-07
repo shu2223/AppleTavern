@@ -6,6 +6,20 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <title>苹果酒馆</title>
+  <style>
+    html, body { background: #ffffff; color: #000000; }
+    @media (prefers-color-scheme: dark) {
+      html, body { background: #000000; color: #ffffff; }
+    }
+  </style>
+  <script>
+    window.addEventListener('error', function (e) {
+      var r = document.getElementById('root');
+      if (r && !r.firstChild) {
+        r.innerHTML = '<div style="padding:64px 24px;font-family:-apple-system,sans-serif;color:#111;background:#fff;min-height:100vh"><h3>启动出错</h3><pre style="white-space:pre-wrap;font-size:13px">' + (e.message || (e.target && e.target.src) || e.type) + '</pre></div>';
+      }
+    }, true);
+  </script>
 </head>
 <body>
   <div id="root"></div>

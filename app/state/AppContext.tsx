@@ -69,7 +69,7 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
-  const [version, setVersion] = useState('1.0.0');
+  const [version, setVersion] = useState('1.0.1');
   const [activeTab, setActiveTab] = useState<RootTab>('chats');
   const [preferences, setPreferences] = useState<AppPreferences>(DEFAULT_APP_PREFERENCES);
   const [characters, setCharacters] = useState<CharacterCard[]>([]);
@@ -97,6 +97,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     document.documentElement.setAttribute('data-theme', prefs.theme);
     const scale = FONT_SCALE_STEPS[prefs.fontScaleIndex] ?? 1;
     document.documentElement.style.setProperty('--app-font-scale', String(scale));
+    const isDark =
+      prefs.theme === 'dark' ||
+      (prefs.theme === 'system' &&
+        window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+    void hostBridge.syncNativeBackdrop(Boolean(isDark));
   }, []);
 
   const refreshAll = useCallback(async () => {
@@ -122,6 +127,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void refreshAll();
   }, [refreshAll]);
+
+  useEffect(() => {
+    if (preferences.theme !== 'system' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => {
+      void hostBridge.syncNativeBackdrop(e.matches);
+    };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [preferences.theme]);
 
   const updatePreferences = useCallback(
     async (patch: Partial<AppPreferences>) => {

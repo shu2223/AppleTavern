@@ -1,9 +1,44 @@
+import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { ChatBubbleIcon, GearIcon, PersonGridIcon } from './components/Icons.tsx';
 import { CharactersTab } from './screens/CharactersTab.tsx';
 import { ChatScreen } from './screens/ChatScreen.tsx';
 import { ChatsTab } from './screens/ChatsTab.tsx';
 import { SettingsTab } from './screens/SettingsTab.tsx';
 import { AppProvider, useApp } from './state/AppContext.tsx';
+
+class ErrorBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean; message: string }
+> {
+  state = { hasError: false, message: '' };
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error.message || '界面加载出现意外' };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('AppleTavern UI error:', error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="empty-state" style={{ paddingTop: '24vh' }}>
+          <h2 className="empty-state-title">界面遇到一点小状况</h2>
+          <p className="empty-state-desc">{this.state.message}</p>
+          <button
+            type="button"
+            className="apple-btn-primary"
+            onClick={() => window.location.reload()}
+          >
+            重新加载界面
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 function RootShell() {
   const { activeTab, setActiveTab, activeChat, toast } = useApp();
@@ -63,8 +98,10 @@ function RootShell() {
 
 export function App() {
   return (
-    <AppProvider>
-      <RootShell />
-    </AppProvider>
+    <ErrorBoundary>
+      <AppProvider>
+        <RootShell />
+      </AppProvider>
+    </ErrorBoundary>
   );
 }

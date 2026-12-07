@@ -87,6 +87,10 @@ build_tauri_ios_target() {
       profile_flag="--release"
       target_subdir="release"
     fi
+    local rust_target="aarch64-apple-ios"
+    if [ "${PLATFORM_NAME:-iphoneos}" = "iphonesimulator" ]; then
+      rust_target="aarch64-apple-ios-sim"
+    fi
     local ext_dir="$REPO_ROOT/src-tauri/crates/tauritavern/gen/apple/Externals/arm64/${CONFIGURATION:?}"
     mkdir -p "$ext_dir"
     (
@@ -94,11 +98,11 @@ build_tauri_ios_target() {
       cargo build \
         --manifest-path "$REPO_ROOT/src-tauri/Cargo.toml" \
         --package tauritavern \
-        --target aarch64-apple-ios \
+        --target "$rust_target" \
         --lib \
         $profile_flag
     )
-    cp "$REPO_ROOT/src-tauri/target/aarch64-apple-ios/$target_subdir/libtauritavern_lib.a" "$ext_dir/libapp.a"
+    cp "$REPO_ROOT/src-tauri/target/$rust_target/$target_subdir/libtauritavern_lib.a" "$ext_dir/libapp.a"
     normalize_ios_app_icons
     return 0
   fi

@@ -18,8 +18,9 @@ export function createRspackConfigs(mode = 'production') {
         app: './app/main.tsx',
       },
       output: {
-        filename: 'assets/[name].bundle.js',
-        cssFilename: 'assets/[name].bundle.css',
+        filename: 'dist/[name].bundle.js',
+        cssFilename: 'dist/[name].bundle.css',
+        publicPath: '/',
         path: path.resolve(__dirname, 'app-dist'),
         clean: true,
       },
