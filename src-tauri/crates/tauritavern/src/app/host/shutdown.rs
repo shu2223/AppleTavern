@@ -1,5 +1,10 @@
 //! Host shutdown hooks.
 
+#[cfg(mobile)]
+use std::sync::Arc;
+
+#[cfg(mobile)]
+use crate::app::AppState;
 #[cfg(all(desktop, not(windows)))]
 use tauri::WindowEvent;
 use tauri::{Emitter, Manager};

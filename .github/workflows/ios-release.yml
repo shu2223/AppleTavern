@@ -54,6 +54,7 @@ jobs:
         env:
           TAURITAVERN_IOS_POLICY_PROFILE: full
           TAURITAVERN_SKIP_WEB_BUILD: "1"
+          TAURITAVERN_UNSIGNED_ARCHIVE: "1"
         run: |
           set -euo pipefail
           xcodebuild archive \

@@ -6,13 +6,14 @@ SCRIPT_DIR="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)"
 
 # Xcode GUI builds do not inherit the same PATH as an interactive shell.
-export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:$HOME/.volta/bin:$HOME/.cargo/bin:$HOME/.local/share/pnpm:$HOME/Library/pnpm:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:$HOME/.volta/bin:$HOME/.local/share/pnpm:$HOME/Library/pnpm:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
 if [ -x /opt/homebrew/bin/brew ]; then
   eval "$(/opt/homebrew/bin/brew shellenv)"
 elif [ -x /usr/local/bin/brew ]; then
   eval "$(/usr/local/bin/brew shellenv)"
 fi
+export PATH="$HOME/.cargo/bin:$PATH"
 
 ensure_node_on_path() {
   if command -v node >/dev/null 2>&1; then
@@ -79,6 +80,29 @@ normalize_ios_app_icons() {
 }
 
 build_tauri_ios_target() {
+  if [ "${TAURITAVERN_UNSIGNED_ARCHIVE:-0}" = "1" ]; then
+    local profile_flag=""
+    local target_subdir="debug"
+    if [ "${CONFIGURATION:-debug}" = "release" ] || [ "${CONFIGURATION:-debug}" = "Release" ]; then
+      profile_flag="--release"
+      target_subdir="release"
+    fi
+    local ext_dir="$REPO_ROOT/src-tauri/crates/tauritavern/gen/apple/Externals/arm64/${CONFIGURATION:?}"
+    mkdir -p "$ext_dir"
+    (
+      cd "$REPO_ROOT"
+      cargo build \
+        --manifest-path "$REPO_ROOT/src-tauri/Cargo.toml" \
+        --package tauritavern \
+        --target aarch64-apple-ios \
+        --lib \
+        $profile_flag
+    )
+    cp "$REPO_ROOT/src-tauri/target/aarch64-apple-ios/$target_subdir/libtauritavern_lib.a" "$ext_dir/libapp.a"
+    normalize_ios_app_icons
+    return 0
+  fi
+
   run_tauri_ios_xcode_script "$@"
   normalize_ios_app_icons
 }
