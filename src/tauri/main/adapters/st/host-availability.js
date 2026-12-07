@@ -18,12 +18,12 @@ import { translateSillyTavern } from './sillytavern-i18n.js';
  * @returns {HostAvailability}
  */
 function createHostAvailability({ selectId, keyOf, noticeKey, notice }) {
-    /** @type {'all' | [string, ...string[]] | null} */
+    /** @type {'all' | string[] | null} */
     let availableKeys = null;
     /** @type {Map<string, string>} */
     const removedLabels = new Map();
 
-    /** @returns {'all' | [string, ...string[]]} */
+    /** @returns {'all' | string[]} */
     function mustGetAvailableKeys() {
         if (availableKeys === null) {
             throw new Error(`HostAvailability(#${selectId}): host keys are not installed`);
@@ -48,7 +48,7 @@ function createHostAvailability({ selectId, keyOf, noticeKey, notice }) {
             removedLabels.get(value) ?? value,
         );
         // Only a key list can leave a value unavailable.
-        return /** @type {[string, ...string[]]} */ (availableKeys)[0];
+        return /** @type {string[]} */ (availableKeys)[0] ?? '';
     }
 
     /** @param {unknown} keys */
@@ -56,7 +56,7 @@ function createHostAvailability({ selectId, keyOf, noticeKey, notice }) {
         if (availableKeys !== null) {
             throw new Error(`HostAvailability(#${selectId}): already installed`);
         }
-        if (keys !== 'all' && !isNonEmptyKeyList(keys)) {
+        if (keys !== 'all' && !isKeyList(keys)) {
             throw new Error(`HostAvailability(#${selectId}): unsupported key list ${JSON.stringify(keys)}`);
         }
         availableKeys = keys;
@@ -78,10 +78,10 @@ function createHostAvailability({ selectId, keyOf, noticeKey, notice }) {
 
 /**
  * @param {unknown} keys
- * @returns {keys is [string, ...string[]]}
+ * @returns {keys is string[]}
  */
-function isNonEmptyKeyList(keys) {
-    return Array.isArray(keys) && keys.length > 0 && keys.every(key => typeof key === 'string');
+function isKeyList(keys) {
+    return Array.isArray(keys) && keys.every(key => typeof key === 'string');
 }
 
 export const chatCompletionSources = createHostAvailability({

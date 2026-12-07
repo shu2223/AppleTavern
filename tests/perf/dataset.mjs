@@ -192,7 +192,7 @@ function assistantSession(paragraph) {
                 append('assistant', [reasoning, { type: 'text', text: reply }], origin);
                 break;
             }
-            const call = { callId: `call_${task}_${round}`, toolId: 'extension/in-app-agent:app.evaluate', arguments: { code: `// ${paragraph}\n`.repeat(10) } };
+            const call = { callId: `call_${task}_${round}`, toolId: 'builtin:workspace.read_file', arguments: { path: `scratch/${paragraph}.md` } };
             append('assistant', [reasoning, { type: 'toolCall', call }], origin);
             event('status_changed', { status: 'dispatching_tool' });
             event('tool_call_requested', { ...origin, callId: call.callId, toolId: call.toolId });

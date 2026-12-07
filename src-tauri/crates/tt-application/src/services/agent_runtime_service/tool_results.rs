@@ -7,11 +7,9 @@ use tt_domain::models::agent::{
 };
 use tt_domain::models::tool::{InvocationToolSnapshot, ToolId, ToolInvocation};
 use tt_domain::text_metrics::TextMetrics;
-use tt_ports::mcp::McpKnownResponse;
 use tt_ports::tool_images::{MAX_TOOL_IMAGE_EDGE, ToolImageRejection};
 use tt_ports::workspace_fs::WorkspaceWriteGuard;
 
-use super::markdown::render_markdown_value;
 use super::{AgentRuntimeService, PreparedInvocation};
 use crate::errors::ApplicationError;
 use crate::services::agent_tools::{AgentToolDispatchOutcome, AgentToolEffect, IncomingToolImage};
@@ -35,12 +33,6 @@ impl AgentRuntimeService {
             .tool_call_file_base(run_id, invocation_id, round, &outcome.result.call_id)
             .await?;
         let image_notes = self.store_tool_images(run_id, &file_base, outcome).await?;
-        let mcp_content = outcome
-            .result
-            .tool_id
-            .provider_id()
-            .starts_with("mcp/")
-            .then(|| mcp_model_content(&outcome.result));
         append_notes(&mut outcome.result.content, &image_notes);
         let result_path = self
             .record_tool_outcome(prepared, round, &file_base, outcome)
@@ -49,13 +41,6 @@ impl AgentRuntimeService {
             let readable_path =
                 WorkspacePath::parse(format!("{LONG_RESULTS_ROOT}/{file_base}.txt"))?;
             let mut projected = outcome.result.clone();
-            if let Some(mut content) = mcp_content {
-                append_notes(&mut content, &image_notes);
-                if content.is_empty() && projected.images.is_empty() {
-                    content = "The tool completed without returning content.".to_string();
-                }
-                projected.content = content;
-            }
             if let Some(readable) = project_external_result_for_model(
                 &mut projected,
                 &result_path,
@@ -313,56 +298,6 @@ fn project_external_result_for_model(
     Ok(Some(readable))
 }
 
-fn mcp_model_content(result: &AgentToolResult) -> String {
-    let structured_content = result
-        .structured
-        .get("structuredContent")
-        .filter(|value| !value.is_null());
-    let mut sections = Vec::new();
-    let text = result.content.trim();
-    if !text.is_empty()
-        && !structured_content.is_some_and(|value| text_is_serialized_value(text, value))
-    {
-        sections.push(text.to_string());
-    }
-
-    if let Some(value) = structured_content {
-        sections.push(markdown_value_section("Details", value));
-    }
-
-    let notes = result
-        .structured
-        .get("diagnostics")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|diagnostic| {
-            diagnostic.get("code").and_then(Value::as_str) != Some("mcp.call_metadata_unsupported")
-        })
-        .filter_map(|diagnostic| diagnostic.get("message").and_then(Value::as_str))
-        .map(|message| format!("- {}", message.trim()))
-        .collect::<Vec<_>>();
-    if !notes.is_empty() {
-        sections.push(format!("## Notes\n\n{}", notes.join("\n")));
-    }
-
-    if let Some(server_error) = result.structured.get("serverError")
-        && let Some(data) = server_error.get("data").filter(|value| !value.is_null())
-    {
-        sections.push(markdown_value_section("Error details", data));
-    }
-
-    sections.join("\n\n")
-}
-
-fn markdown_value_section(title: &str, value: &Value) -> String {
-    format!("## {title}\n\n{}", render_markdown_value(value, 0))
-}
-
-fn text_is_serialized_value(text: &str, value: &Value) -> bool {
-    serde_json::from_str::<Value>(text).is_ok_and(|parsed| parsed == *value)
-}
-
 fn externalize_result(
     result: &mut AgentToolResult,
     audit_path: &WorkspacePath,
@@ -442,140 +377,10 @@ fn line_addressable_content(text: &str) -> String {
     output
 }
 
-pub(super) fn mcp_known_response_result(
-    call: &ToolInvocation,
-    response: McpKnownResponse,
-    elapsed_ms: u128,
-) -> AgentToolDispatchOutcome {
-    let (result, images) = match response {
-        McpKnownResponse::ToolResult(result) => {
-            let content = result
-                .text
-                .iter()
-                .map(|block| block.text.as_str())
-                .collect::<Vec<_>>()
-                .join("\n\n");
-            let diagnostics = result
-                .diagnostics
-                .iter()
-                .map(|diagnostic| {
-                    json!({
-                        "code": diagnostic.code,
-                        "message": diagnostic.message,
-                        "contentIndex": diagnostic.content_index,
-                    })
-                })
-                .collect::<Vec<_>>();
-            let structured = json!({
-                "structuredContent": result.structured_content,
-                "diagnostics": diagnostics,
-            });
-            let projected = if result.is_error {
-                let mut projected = AgentToolResult::error(call, "mcp.tool_error", &content);
-                projected.structured = structured;
-                projected
-            } else {
-                AgentToolResult::ok(call, content, structured)
-            };
-            let images = decode_tool_images(result.images.into_iter().map(|image| image.data));
-            (projected, images)
-        }
-
-        McpKnownResponse::ServerError(error) => {
-            let mut result = AgentToolResult::error(call, "mcp.server_error", &error.message);
-            result.structured = json!({
-                "serverError": {
-                    "code": error.code,
-                    "message": error.message,
-                    "data": error.data,
-                }
-            });
-            (result, Vec::new())
-        }
-        McpKnownResponse::Rejected(rejection) => {
-            let retry = rejection
-                .retry_after
-                .as_deref()
-                .map(|retry_after| format!("; retry after {retry_after}"))
-                .unwrap_or_default();
-            let message = format!(
-                "The MCP server rejected the call with HTTP {}; the tool did not run{retry}",
-                rejection.http_status
-            );
-            let mut result = AgentToolResult::error(call, "mcp.rejected", &message);
-            result.structured = json!({
-                "rejected": {
-                    "httpStatus": rejection.http_status,
-                    "retryAfter": rejection.retry_after,
-                }
-            });
-            (result, Vec::new())
-        }
-        McpKnownResponse::Unsupported(response) => {
-            let mut result =
-                AgentToolResult::error(call, "mcp.unsupported_response", &response.message);
-            result.structured = json!({
-                "unsupportedResponse": {
-                    "type": response.response_type,
-                    "message": response.message,
-                }
-            });
-            (result, Vec::new())
-        }
-    };
-    AgentToolDispatchOutcome::new(result, AgentToolEffect::None, elapsed_ms).with_images(images)
-}
-
 pub(super) fn tool_call_audit_file_stem(call_id: &str) -> String {
     let digest = Sha256::digest(call_id.as_bytes());
     format!(
         "call_{}",
         hex_lower(&digest[..TOOL_CALL_AUDIT_DIGEST_BYTES])
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-    use tt_domain::models::agent::AgentToolResult;
-    use tt_domain::models::tool::{ToolId, ToolProviderId};
-
-    use super::mcp_model_content;
-
-    #[test]
-    fn mcp_model_content_keeps_actionable_structured_data() {
-        let result = AgentToolResult::ok(
-            &tt_domain::models::tool::ToolInvocation {
-                call_id: "call_mcp".to_string(),
-                tool_id: ToolId::new(
-                    &ToolProviderId::parse("mcp/550e8400-e29b-41d4-a716-446655440000").unwrap(),
-                    "search",
-                )
-                .unwrap(),
-                arguments: tt_domain::models::tool::ToolArguments::empty(),
-                provider_metadata: serde_json::Value::Null,
-            },
-            "Created issue.".to_string(),
-            json!({
-                "structuredContent": { "issueId": 42 },
-                "diagnostics": [{
-                    "code": "mcp.call_content_unsupported",
-                    "message": "Image content is not supported",
-                    "contentIndex": 1,
-                }, {
-                    "code": "mcp.call_metadata_unsupported",
-                    "message": "Result metadata is not supported",
-                    "contentIndex": null,
-                }],
-            }),
-        );
-
-        let content = mcp_model_content(&result);
-        assert!(content.contains("Created issue."));
-        assert!(content.contains("issueId"));
-        assert!(content.contains("42"));
-        assert!(content.contains("Image content is not supported"));
-        assert!(!content.contains("mcp.call_content_unsupported"));
-        assert!(!content.contains("Result metadata"));
-    }
 }

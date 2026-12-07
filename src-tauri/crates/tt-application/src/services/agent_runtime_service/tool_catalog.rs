@@ -7,8 +7,7 @@ use crate::dto::agent_dto::{
 use crate::errors::ApplicationError;
 use crate::services::agent_tools::{
     ExternalAgentTool, apply_prompt_tools, builtin_available_in_scope,
-    compile_invocation_tool_snapshot, mcp_model_name, prepare_tool_bindings,
-    project_agent_model_tools,
+    compile_invocation_tool_snapshot, prepare_tool_bindings, project_agent_model_tools,
 };
 use tt_domain::models::agent::profile::{AgentProfileDefinition, ResolvedAgentProfile};
 use tt_domain::models::agent::{AgentInvocationExitPolicy, AgentModelTool};
@@ -31,14 +30,6 @@ impl AgentRuntimeService {
             })
             .map(|tool| catalog_item(tool.clone(), "builtin"))
             .collect::<Vec<_>>();
-        let mcp = self.mcp_service.list_permitted_model_tools_cached().await?;
-        tools.extend(mcp.tools.into_iter().map(|tool| {
-            let mut item = catalog_item(tool.descriptor, "mcp");
-            item.registration_id = Some(tool.registration_id.to_string());
-            item.server_display_name = Some(tool.server_display_name);
-            item.permission = Some(tool.permission);
-            item
-        }));
         tools.extend(
             self.extension_tools
                 .list()?
@@ -54,15 +45,7 @@ impl AgentRuntimeService {
         );
         Ok(AgentListToolsResultDto {
             tools,
-            diagnostics: mcp
-                .diagnostics
-                .into_iter()
-                .map(|issue| AgentToolCatalogDiagnosticDto {
-                    tool_id: issue.tool_id,
-                    code: issue.code,
-                    message: issue.message,
-                })
-                .collect(),
+            diagnostics: Vec::new(),
         })
     }
 
@@ -97,35 +80,8 @@ impl AgentRuntimeService {
             .iter()
             .filter(|id| !profile.tools.deny.contains(id))
             .collect::<Vec<_>>();
-        let mcp_ids = selected
-            .iter()
-            .filter(|id| id.provider_id().starts_with("mcp/"))
-            .map(|id| (*id).clone())
-            .collect::<Vec<_>>();
-        let mcp = self
-            .mcp_service
-            .resolve_permitted_model_tools_cached(&mcp_ids)
-            .await?;
-        let mut diagnostics = mcp
-            .diagnostics
-            .into_iter()
-            .map(|issue| AgentToolCatalogDiagnosticDto {
-                tool_id: issue.tool_id,
-                code: issue.code,
-                message: issue.message,
-            })
-            .collect::<Vec<_>>();
-        let mut external = mcp
-            .tools
-            .into_iter()
-            .map(|tool| ExternalAgentTool {
-                model_name: mcp_model_name(
-                    &tool.server_display_name,
-                    tool.descriptor.id.native_name(),
-                ),
-                descriptor: tool.descriptor,
-            })
-            .collect::<Vec<_>>();
+        let mut diagnostics = Vec::new();
+        let mut external = Vec::new();
         let extensions = self.extension_tools.list()?;
         for id in selected
             .into_iter()
@@ -264,9 +220,6 @@ fn catalog_item(descriptor: ToolDescriptor, source: &str) -> AgentToolCatalogIte
         output_schema: descriptor.output_schema,
         annotations: descriptor.annotations,
         source: source.to_string(),
-        registration_id: None,
-        server_display_name: None,
-        permission: None,
         extension_id: None,
         contexts: None,
         enabled: None,

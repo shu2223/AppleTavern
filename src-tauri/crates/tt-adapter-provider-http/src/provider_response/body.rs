@@ -65,14 +65,6 @@ pub(crate) async fn read_upstream_json_body(
     read_upstream_json(provider_name, operation, response, true).await
 }
 
-pub(crate) async fn read_upstream_json_body_without_url(
-    provider_name: &str,
-    operation: &str,
-    response: Response,
-) -> Result<Value, DomainError> {
-    read_upstream_json(provider_name, operation, response, false).await
-}
-
 async fn read_upstream_json(
     provider_name: &str,
     operation: &str,

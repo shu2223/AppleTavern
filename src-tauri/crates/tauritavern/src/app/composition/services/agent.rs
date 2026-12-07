@@ -11,7 +11,6 @@ use tt_application::services::agent_workspace_lifecycle_service::{
 };
 use tt_application::services::chat_completion_service::ChatCompletionService;
 use tt_application::services::llm_connection_service::LlmConnectionService;
-use tt_application::services::mcp_service::McpService;
 use tt_application::services::prompt_assembly_service::PromptAssemblyService;
 use tt_application::services::skill_service::SkillService;
 use tt_application::services::tokenization_service::TokenizationService;
@@ -34,7 +33,6 @@ pub(super) struct AgentDependencies {
     pub(super) skill_service: Arc<SkillService>,
     pub(super) chat_completion_service: Arc<ChatCompletionService>,
     pub(super) llm_connection_service: Arc<LlmConnectionService>,
-    pub(super) mcp_service: Arc<McpService>,
     pub(super) tokenization_service: Arc<TokenizationService>,
     pub(super) workspace_shell: Arc<dyn WorkspaceShell>,
     pub(super) extension_tools: Arc<dyn ExtensionTools>,
@@ -49,7 +47,6 @@ pub(super) fn build(
         skill_service,
         chat_completion_service,
         llm_connection_service,
-        mcp_service,
         tokenization_service,
         workspace_shell,
         extension_tools,
@@ -85,7 +82,6 @@ pub(super) fn build(
         agent_profile_service.clone(),
         llm_connection_service,
         prompt_assembly_service.clone(),
-        mcp_service,
         workspace_shell,
         extension_tools,
         tokenization_service,

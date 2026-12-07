@@ -58,7 +58,6 @@ url = { workspace = true }
 percent-encoding = "2"
 zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 mime_guess = "2.0.5"
-qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 dunce = "1"
 rayon = "1.10"
 tt-domain = { path = "../tt-domain" }
@@ -67,22 +66,13 @@ tt-ports = { path = "../tt-ports" }
 tt-application = { path = "../tt-application" }
 tt-adapter-http = { path = "../tt-adapter-http" }
 tt-adapter-external-import = { path = "../tt-adapter-external-import" }
-tt-adapter-mcp = { path = "../tt-adapter-mcp" }
 tt-adapter-tokenization = { path = "../tt-adapter-tokenization" }
-tt-adapter-sync = { path = "../tt-adapter-sync" }
 tt-adapter-archive = { path = "../tt-adapter-archive" }
-tt-adapter-extension = { path = "../tt-adapter-extension" }
 tt-adapter-provider-http = { path = "../tt-adapter-provider-http" }
-tt-adapter-vector = { path = "../tt-adapter-vector" }
 tt-adapter-storage-core = { path = "../tt-adapter-storage-core" }
 tt-adapter-storage-userdata = { path = "../tt-adapter-storage-userdata" }
 tt-adapter-media = { path = "../tt-adapter-media" }
-tt-adapter-triviumdb = { path = "../tt-adapter-triviumdb" }
 tt-adapter-workspace-shell = { path = "../tt-adapter-workspace-shell" }
-
-# TT-Sync v2 shared protocol crates. (crates.io)
-ttsync-contract = { workspace = true }
-ttsync-core = { workspace = true }
 
 [dev-dependencies]
 tt-application = { path = "../tt-application", features = ["test-support"] }
@@ -111,7 +101,6 @@ webkit2gtk = "2.0.2"
 cairo-rs = { version = "0.18.5", features = ["png"] }
 
 [target.'cfg(any(target_os = "android", target_os = "ios", target_env = "ohos"))'.dependencies]
-tauri-plugin-barcode-scanner = "2.5.2"
 
 # Mobile builds must not enable the desktop-only `press` feature.
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]

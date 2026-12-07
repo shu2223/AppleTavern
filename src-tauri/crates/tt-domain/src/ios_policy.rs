@@ -58,7 +58,6 @@ pub struct IosPolicyCapabilities {
     pub network: IosPolicyNetworkCapabilities,
     pub scripting: IosPolicyScriptingCapabilities,
     pub ai: IosPolicyAiCapabilities,
-    pub sync: IosPolicySyncCapabilities,
     pub about: IosPolicyAboutCapabilities,
 }
 
@@ -168,12 +167,6 @@ pub struct IosPolicyAiCapabilities {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub struct IosPolicySyncCapabilities {
-    pub lan: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
 pub struct IosPolicyAboutCapabilities {
     pub git_info: bool,
 }
@@ -223,8 +216,6 @@ struct IosPolicyCapabilitiesOverride {
     pub scripting: IosPolicyScriptingCapabilitiesOverride,
     #[serde(default)]
     pub ai: IosPolicyAiCapabilitiesOverride,
-    #[serde(default)]
-    pub sync: IosPolicySyncCapabilitiesOverride,
     #[serde(default)]
     pub about: IosPolicyAboutCapabilitiesOverride,
 }
@@ -310,12 +301,6 @@ struct IosPolicyAiCapabilitiesOverride {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
-struct IosPolicySyncCapabilitiesOverride {
-    pub lan: Option<bool>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "snake_case")]
 struct IosPolicyAboutCapabilitiesOverride {
     pub git_info: Option<bool>,
 }
@@ -362,7 +347,6 @@ impl IosPolicyCapabilities {
                     image_generation: true,
                     horde: true,
                 },
-                sync: IosPolicySyncCapabilities { lan: true },
                 about: IosPolicyAboutCapabilities { git_info: true },
             },
             IosPolicyProfile::IosInternalFull => Self {
@@ -377,11 +361,9 @@ impl IosPolicyCapabilities {
                     third_party_management: false,
                     third_party_execution: false,
                     system_allowlist: AllowlistSetting::List(vec![
-                        "data-migration".to_string(),
                         "regex".to_string(),
                         "quick-reply".to_string(),
                         "tauritavern-version".to_string(),
-                        "token-counter".to_string(),
                     ]),
                 },
                 content: IosPolicyContentCapabilities {
@@ -421,7 +403,6 @@ impl IosPolicyCapabilities {
                     image_generation: false,
                     horde: false,
                 },
-                sync: IosPolicySyncCapabilities { lan: false },
                 about: IosPolicyAboutCapabilities { git_info: false },
             },
         }
@@ -550,12 +531,6 @@ impl IosPolicyCapabilitiesOverride {
         if let Some(value) = ai.horde {
             capabilities.ai.horde = value;
             overridden.push("ai.horde".to_string());
-        }
-
-        let sync = self.sync;
-        if let Some(value) = sync.lan {
-            capabilities.sync.lan = value;
-            overridden.push("sync.lan".to_string());
         }
 
         let about = self.about;

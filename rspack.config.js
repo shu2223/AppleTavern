@@ -161,46 +161,6 @@ export function createRspackConfigs(mode = 'production') {
     module: createReactModule(development, true),
   };
 
-  const mcpManagerConfig = {
-    ...createSharedConfig(mode, 'mcp-manager'),
-    entry: {
-      index: './src/scripts/extensions/mcp-manager/src/index.tsx',
-    },
-    output: {
-      filename: '[name].bundle.js',
-      path: path.resolve(__dirname, 'src/scripts/extensions/mcp-manager/dist'),
-      module: true,
-      library: {
-        type: 'module'
-      },
-      clean: true,
-    },
-    module: createReactModule(development),
-  };
-
-  const inAppAgentConfig = {
-    ...createSharedConfig(mode, 'in-app-agent'),
-    entry: {
-      index: './src/scripts/extensions/in-app-agent/src/index.ts',
-    },
-    output: {
-      filename: '[name].bundle.js',
-      cssFilename: '[name].bundle.css',
-      path: path.resolve(__dirname, 'src/scripts/extensions/in-app-agent/dist'),
-      module: true,
-      library: {
-        type: 'module'
-      },
-      clean: true,
-    },
-    module: {
-      rules: [
-        ...createReactModule(development).rules,
-        { test: /\.css$/, type: 'css' },
-      ],
-    },
-  };
-
   const tauriTavernSettingsConfig = {
     ...createSharedConfig(mode, 'tauritavern-settings'),
     dependencies: ['vendor-libs'],
@@ -208,7 +168,6 @@ export function createRspackConfigs(mode = 'production') {
       settings: './src/scripts/tauri/setting/settings-app/SettingsApp.tsx',
       'dev-logs': './src/scripts/tauri/setting/dev-logs-app/DevLogsApp.tsx',
       'request-inspector': './src/scripts/tauri/setting/request-inspector-app/RequestInspectorApp.tsx',
-      sync: './src/scripts/tauri/setting/sync-app/index.ts',
       'web-storage': './src/scripts/tauri/setting/web-storage-app/WebStorageApp.tsx',
     },
     output: {
@@ -223,7 +182,7 @@ export function createRspackConfigs(mode = 'production') {
     module: createReactModule(development),
   };
 
-  return [coreConfig, agentSystemConfig, mcpManagerConfig, inAppAgentConfig, tauriTavernSettingsConfig];
+  return [coreConfig, agentSystemConfig, tauriTavernSettingsConfig];
 }
 
 export default (_env, argv = {}) => createRspackConfigs(argv.mode ?? 'production');

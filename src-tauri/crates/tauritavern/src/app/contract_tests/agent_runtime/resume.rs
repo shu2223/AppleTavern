@@ -482,69 +482,6 @@ async fn agent_runtime_resume_after_restart_preserves_history_and_successful_too
 }
 
 #[tokio::test]
-async fn agent_runtime_resume_keeps_partial_turn_cursor_after_confirmed_tool() {
-    let temp = tempfile::tempdir().expect("create temp dir");
-    let root = temp.path();
-    let fixture = agent_runtime_fixture_with_responses(
-        root,
-        vec![model_tool_response(vec![
-            model_tool_call(
-                "call_mcp",
-                "mcp__my_server__issue_create",
-                json!({ "title": "Create exactly once" }),
-            ),
-            model_tool_call(
-                "call_write_after_mcp",
-                "workspace_write_file",
-                json!({ "path": "output/main.md", "content": "continued original turn" }),
-            ),
-            model_tool_call("call_finish", "workspace_finish", json!({})),
-        ])],
-    );
-    fixture
-        .mcp_gateway
-        .wait_for_cancel
-        .store(true, Ordering::SeqCst);
-    let (profile, _) = super::mcp::configure_mcp_profile(&fixture, "resume-mcp", 10_000).await;
-    let handle = start_contract_agent_run(
-        &fixture,
-        &profile,
-        AgentRunPresentation::Background,
-        "resume-tool-cursor",
-        Some(false),
-    )
-    .await;
-    tokio::time::timeout(
-        AGENT_CONTRACT_ASYNC_TIMEOUT,
-        fixture.mcp_gateway.call_started.notified(),
-    )
-    .await
-    .expect("MCP tool started");
-    fixture
-        .service
-        .cancel_run(AgentCancelRunDto {
-            run_id: handle.run_id.clone(),
-        })
-        .await
-        .unwrap();
-    let stopped = wait_for_checkpoint(&fixture, &handle.run_id).await;
-    assert_eq!(stopped.run.status, AgentRunStatus::Cancelled);
-    assert_eq!(fixture.mcp_gateway.calls.lock().await.len(), 1);
-    drop(fixture);
-
-    let fixture = agent_runtime_fixture_with_responses(root, Vec::new());
-    resume_checkpoint(&fixture, &stopped).await;
-    let completed = wait_for_checkpoint(&fixture, &handle.run_id).await;
-    assert_eq!(completed.run.status, AgentRunStatus::Completed);
-    assert!(fixture.model_gateway.requests().await.is_empty());
-    assert!(fixture.mcp_gateway.calls.lock().await.is_empty());
-    assert_eq!(
-        read_output(&fixture, &handle.run_id).await,
-        "continued original turn"
-    );
-}
-
-#[tokio::test]
 async fn agent_runtime_resume_preserves_cancelled_child_progress() {
     for during_preparation in [false, true] {
         let temp = tempfile::tempdir().expect("create temp dir");

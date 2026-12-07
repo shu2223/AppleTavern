@@ -407,14 +407,6 @@ function SettingsApp({
                     <ActionButton label={tr('Request Inspector')} icon="fa-file-lines" onClick={() => void actions.openRequestInspector()} />
                 </div>
             </SettingsSection>
-
-            {capabilities.lanSyncAllowed && (
-                <SettingsSection title={tr('Sync')} icon="fa-rotate">
-                    <div className="tt-settings-action-grid">
-                        <ActionButton label={tr('Open Panel')} icon="fa-up-right-from-square" onClick={() => void actions.openSync()} />
-                    </div>
-                </SettingsSection>
-            )}
         </div>
     );
 }

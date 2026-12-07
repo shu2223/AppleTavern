@@ -9,7 +9,6 @@ use tt_domain::models::agent::profile::{
     AgentProfileInstructions, AgentRunPolicy, AgentSkillPolicy, AgentToolPolicy,
     AgentWorkspacePolicy, ResolvedAgentToolPolicy,
 };
-use tt_domain::models::mcp::{McpRegistrationId, validate_native_tool_name};
 use tt_domain::models::tool::{ToolCatalog, ToolDescriptionOverride, ToolDescriptor, ToolId};
 
 use super::constants::{
@@ -267,9 +266,6 @@ fn validate_profile_tool_id(
         }
     } else if let Some(extension_id) = id.extension_id() {
         ToolId::extension(extension_id, id.native_name())?;
-        return Ok(());
-    } else if McpRegistrationId::from_provider_id(id.provider_id()).is_ok() {
-        validate_native_tool_name(id.native_name())?;
         return Ok(());
     }
     Err(ApplicationError::ValidationError(format!(

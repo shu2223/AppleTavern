@@ -22,8 +22,7 @@ pub(crate) use session::AgentToolSession;
 pub(crate) use agent::{AGENT_AWAIT, AGENT_DELEGATE, AGENT_HANDOFF, TASK_RETURN};
 pub(crate) use policy::{
     ExternalAgentTool, apply_prompt_tools, builtin_available_in_scope, builtin_model_alias,
-    compile_invocation_tool_snapshot, mcp_model_name, prepare_tool_bindings,
-    project_agent_model_tools,
+    compile_invocation_tool_snapshot, prepare_tool_bindings, project_agent_model_tools,
 };
 pub(crate) use workspace::{
     WORKSPACE_APPLY_PATCH, WORKSPACE_COMMIT, WORKSPACE_FINISH, WORKSPACE_SHELL,

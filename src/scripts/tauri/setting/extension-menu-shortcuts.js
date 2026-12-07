@@ -4,19 +4,9 @@ import { getActiveIosPolicyCapabilities } from '../../tauritavern/ios-policy.js'
 
 const STORAGE_KEY = 'tauritavern:extensions_menu_shortcuts';
 const CONTAINER_ID = 'tauritavern_extensions_menu_shortcuts';
-const DEFAULT_SHORTCUT_IDS = ['sync', 'llm-api-logs'];
+const DEFAULT_SHORTCUT_IDS = ['llm-api-logs'];
 
 const SHORTCUTS = [
-    {
-        id: 'sync',
-        label: 'Sync Panel',
-        icon: 'fa-rotate',
-        available: () => getActiveIosPolicyCapabilities()?.sync?.lan !== false,
-        open: async () => {
-            const { openSyncPopup } = await import('./setting-panel/sync-popup.js');
-            await openSyncPopup();
-        },
-    },
     {
         id: 'frontend-logs',
         label: 'Frontend Logs',

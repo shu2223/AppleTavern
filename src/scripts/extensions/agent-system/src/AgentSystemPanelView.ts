@@ -276,14 +276,12 @@ export function toolTitle(item: TauriTavernAgentToolCatalogItem | null | undefin
     return item?.title || toolId;
 }
 
-export function toolReferenceLabel(item: TauriTavernAgentToolCatalogItem | null | undefined, toolId: string): string {
-    return item?.source === 'mcp'
-        ? `${String(item.serverDisplayName)} · ${item.nativeName}`
-        : toolId;
+export function toolReferenceLabel(_item: TauriTavernAgentToolCatalogItem | null | undefined, toolId: string): string {
+    return toolId;
 }
 
 export function toolSource(item: TauriTavernAgentToolCatalogItem | null | undefined, tr: Tr): string {
-    return item?.serverDisplayName || item?.source || tr('unavailableTool');
+    return item?.source || tr('unavailableTool');
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

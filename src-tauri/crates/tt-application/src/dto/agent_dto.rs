@@ -11,7 +11,6 @@ use tt_domain::models::agent::{
     AgentInvocationStatus, AgentRunEvent, AgentRunPresentation, AgentRunSkillScopeRefs,
     AgentRunStatus, AgentTaskStatus,
 };
-use tt_domain::models::mcp::McpToolPermission;
 use tt_domain::models::tool::ToolId;
 use tt_ports::repositories::agent_profile_storage_health_repository::{
     AgentProfileStorageIssue, AgentProfileStorageRepairAction,
@@ -388,12 +387,6 @@ pub struct AgentToolCatalogItemDto {
     pub output_schema: Option<Value>,
     pub annotations: Value,
     pub source: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub registration_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub server_display_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub permission: Option<McpToolPermission>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extension_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

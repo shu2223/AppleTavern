@@ -4,7 +4,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use async_trait::async_trait;
 use tauri::test::{MockRuntime, mock_builder, mock_context, noop_assets};
 use tauri::{App, Manager, WebviewWindow, WebviewWindowBuilder};
 
@@ -19,19 +18,12 @@ use crate::presentation::commands as c;
 use tt_adapter_http::HttpClientPool;
 use tt_adapter_storage_core::commit_stage::PageGeneration;
 use tt_application::services::bundled_template_service::BundledTemplateService;
-use tt_contracts::lan_discovery::LanDiscoveredDevice;
-use tt_contracts::sync::SyncJobEvent;
-use tt_contracts::sync_automation::{SyncAutomationStatus, SyncAutomationToastEvent};
 use tt_domain::errors::DomainError;
 use tt_ports::bundled_template::BundledTemplateStore;
 use tt_ports::data_archive::{
     DataArchiveFileGateway, ExportArchiveExecutionRequest, ImportArchiveExecutionRequest,
     UserBackupArchiveTarget,
 };
-use tt_ports::lan_discovery::LanDiscoveryHost;
-use tt_ports::lan_sync::{LanPairingApprovalRequest, LanServerEvents, PairingApproval};
-use tt_ports::sync::SyncJobEventPublisher;
-use tt_ports::sync_automation::SyncAutomationEventPublisher;
 
 /// `repo` is the checkout whose bundled resources the app ships.
 pub(super) fn mock_app(
@@ -60,8 +52,6 @@ pub(super) fn mock_app(
             c::agent_commands::list_agent_profiles,
             c::agent_commands::load_agent_profile,
             c::skill_commands::list_skills,
-            c::mcp_commands::list_mcp_servers,
-            c::mcp_commands::create_mcp_server,
             c::character_commands::get_character_chats_by_id,
             c::character_commands::get_character,
             c::chat_commands::open_chat_payload_jsonl,
@@ -113,11 +103,6 @@ pub(super) async fn start_backend(app: &App<MockRuntime>, root: &Path) -> Result
         bundled_resources: app.state::<Arc<RepositoryResources>>().inner().clone(),
         generation_background_runtime: None,
         data_archive_file_gateway: Arc::new(Detached),
-        sync_job_events: Arc::new(Detached),
-        pairing_approval: Arc::new(Detached),
-        lan_discovery_host: Arc::new(Detached),
-        lan_server_events: Arc::new(Detached),
-        sync_automation_events: Arc::new(Detached),
     };
     let state = AppState::new(environment, runtime_paths, startup_profile)
         .await
@@ -222,46 +207,4 @@ impl DataArchiveFileGateway for Detached {
     fn cleanup_export(&self, _archive_path: &Path) -> Result<(), DomainError> {
         Ok(())
     }
-}
-
-impl SyncJobEventPublisher for Detached {
-    fn publish_sync_job(&self, _event: SyncJobEvent) {}
-}
-
-impl SyncAutomationEventPublisher for Detached {
-    fn publish_status(&self, _status: SyncAutomationStatus) {}
-
-    fn publish_toast(&self, _event: SyncAutomationToastEvent) {}
-}
-
-impl LanServerEvents for Detached {
-    fn report_lan_server_error(&self, _message: String) {}
-
-    fn pairing_completed(&self) {}
-}
-
-#[async_trait]
-impl PairingApproval for Detached {
-    async fn request(&self, _request: LanPairingApprovalRequest) -> Result<bool, DomainError> {
-        Err(unreachable_in_replay("LAN pairing"))
-    }
-
-    async fn claim(&self, _request_id: &str) -> Result<LanPairingApprovalRequest, DomainError> {
-        Err(unreachable_in_replay("LAN pairing"))
-    }
-
-    async fn confirm(&self, _request_id: &str, _accept: bool) -> Result<(), DomainError> {
-        Err(unreachable_in_replay("LAN pairing"))
-    }
-
-    async fn cancel_all(&self) {}
-}
-
-#[async_trait]
-impl LanDiscoveryHost for Detached {
-    async fn set_enabled(&self, _enabled: bool) -> Result<(), DomainError> {
-        Err(unreachable_in_replay("LAN discovery"))
-    }
-
-    fn publish_changed(&self, _devices: Vec<LanDiscoveredDevice>) {}
 }

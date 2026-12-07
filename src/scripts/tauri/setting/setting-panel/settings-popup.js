@@ -474,10 +474,6 @@ function createSettingsActions(backgroundOptions) {
             const { openRequestInspector } = await import('../request-inspector.js');
             await openRequestInspector({ select: 'latest' });
         }),
-        openSync: () => runTaskOrPopup(async () => {
-            const { openSyncPopup } = await import('./sync-popup.js');
-            await openSyncPopup();
-        }),
     };
 }
 

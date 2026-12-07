@@ -1,12 +1,11 @@
 use std::time::Instant;
 
-use serde_json::{Map, Value, json};
-use tokio_util::sync::CancellationToken;
+use serde_json::json;
 use tt_contracts::extension_tools::ExtensionToolCall;
 
 use super::commit_ledger::RunCommitLedger;
 use super::model_stream_projection::remove_live_tool_call;
-use super::tool_results::{mcp_known_response_result, tool_call_audit_file_stem};
+use super::tool_results::tool_call_audit_file_stem;
 use super::{AgentRuntimeService, PreparedInvocation};
 use crate::errors::ApplicationError;
 use crate::services::tool_request_gate::{self, ToolRequestGateError};
@@ -21,7 +20,6 @@ use tt_domain::models::agent::{
     WorkspacePath,
 };
 use tt_domain::models::tool::{ToolArguments, ToolInvocation};
-use tt_ports::mcp::McpCallOutcome;
 use tt_ports::workspace_fs::WorkspaceWriteGuard;
 
 pub(super) struct ToolCallFailure {
@@ -207,43 +205,6 @@ impl AgentRuntimeService {
                     cancel.clone(),
                 ).await.map_err(ApplicationError::from);
                 reply.map(|reply| super::tool_results::extension_reply_result(call, reply, started.elapsed().as_millis()))
-            } else if call.tool_id.provider_id().starts_with("mcp/") {
-                // The MCP service reports sent-but-unconfirmed calls explicitly.
-                started_tool = false;
-                let outcome = self.call_mcp_tool(call, args, cancel).await?;
-                started_tool = true;
-                match outcome {
-                    McpCallOutcome::KnownResponse(response) => Ok(mcp_known_response_result(call, response, started.elapsed().as_millis())),
-                    McpCallOutcome::NotSent(issue) => Ok(AgentToolDispatchOutcome::error(
-                        call,
-                        issue.code.as_str(),
-                        issue.message.as_str(),
-                        started.elapsed().as_millis(),
-                    )),
-                    McpCallOutcome::OutcomeUnknown(issue) => {
-                        let message = format!(
-                            "mcp.call_outcome_unknown: {} The MCP tool may have executed; this call will not be retried.",
-                            issue.message
-                        );
-                        let outcome = AgentToolDispatchOutcome::error(
-                            call,
-                            "mcp.call_outcome_unknown",
-                            &message,
-                            started.elapsed().as_millis(),
-                        );
-                        let file_base = self
-                            .tool_call_file_base(run_id, invocation_id, round, &call.call_id)
-                            .await?;
-                        let _ = self
-                            .record_tool_outcome(prepared, round, &file_base, &outcome)
-                            .await?;
-                        return Err(if *cancel.borrow() {
-                            ApplicationError::Cancelled(message)
-                        } else {
-                            ApplicationError::ValidationError(message)
-                        });
-                    }
-                }
             } else {
                 self.tool_dispatcher
                     .dispatch(run_id, call, args, session, profile, active_run.files.clone(), cancel.clone(), auto_commit_candidate)
@@ -332,38 +293,6 @@ impl AgentRuntimeService {
             error,
             started: started_tool,
         })
-    }
-
-    async fn call_mcp_tool(
-        &self,
-        call: &ToolInvocation,
-        args: &Map<String, Value>,
-        cancel: &mut super::AgentCancelReceiver,
-    ) -> Result<McpCallOutcome, ApplicationError> {
-        let cancellation = CancellationToken::new();
-        if *cancel.borrow() {
-            cancellation.cancel();
-        }
-        let watcher = if cancellation.is_cancelled() {
-            None
-        } else {
-            let cancellation = cancellation.clone();
-            let mut receiver = cancel.clone();
-            Some(tokio::spawn(async move {
-                if receiver.changed().await.is_ok() && *receiver.borrow() {
-                    cancellation.cancel();
-                }
-            }))
-        };
-        let outcome = self
-            .mcp_service
-            .call_permitted_tool(&call.tool_id, Value::Object(args.clone()), cancellation)
-            .await;
-        if let Some(watcher) = watcher {
-            watcher.abort();
-        }
-
-        outcome
     }
 
     async fn store_tool_arguments(

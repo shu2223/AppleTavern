@@ -40,12 +40,6 @@ pub fn spawn_initialization(
                     .settings_service
                     .schedule_chat_backup_reconciliation();
 
-                let sync_automation_service = state.services.sync_automation_service.clone();
-                let sync_automation_cancel = state.lifecycle.sync_automation_cancel.clone();
-                tauri::async_runtime::spawn(async move {
-                    sync_automation_service.run(sync_automation_cancel).await;
-                });
-
                 let agent_run_retention_automation_service = state
                     .services
                     .agent_run_retention_automation_service

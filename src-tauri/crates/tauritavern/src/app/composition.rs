@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 use tt_adapter_media::FilesystemHostResourceStore;
 use tt_adapter_storage_core::file_system::DataDirectory;
-use tt_adapter_sync::SyncAutomationStore;
 use tt_application::services::safe_mode_service::SafeModeService;
 use tt_domain::errors::DomainError;
 
@@ -53,11 +52,7 @@ pub(super) async fn safe_mode_service(
     Ok(SafeModeService::new(
         settings_repository,
         repositories::avatar_repository(&data_directory),
-        repositories::extension_repository(environment, &data_directory),
         Arc::new(FilesystemHostResourceStore::from_data_root(data_root)),
-        Arc::new(SyncAutomationStore::new(
-            data_directory.default_user().to_path_buf(),
-        )),
         factory_user_css,
     ))
 }

@@ -4,8 +4,6 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         super::window_layout_commands::set_drawer_bar_items,
         super::window_layout_commands::capture_content_viewport,
         super::window_layout_commands::set_window_backdrop,
-        // TriviumDB commands
-        super::database_commands::database_handle,
         // Character commands
         super::character_commands::get_all_characters,
         super::character_commands::get_character,
@@ -175,23 +173,6 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         super::llm_connection_commands::load_llm_connection,
         super::llm_connection_commands::save_llm_connection,
         super::llm_connection_commands::delete_llm_connection,
-        // MCP commands
-        super::mcp_commands::list_mcp_servers,
-        super::mcp_commands::create_mcp_server,
-        super::mcp_commands::update_mcp_server,
-        super::mcp_commands::set_mcp_server_state,
-        super::mcp_commands::remove_mcp_server,
-        super::mcp_commands::discover_mcp_tools,
-        super::mcp_commands::refresh_mcp_tools,
-        super::mcp_commands::set_mcp_tool_permission,
-        super::mcp_commands::set_mcp_tool_description_override,
-        super::mcp_commands::start_mcp_test_call,
-        super::mcp_commands::test_mcp_tool_call,
-        super::mcp_commands::cancel_mcp_test_call,
-        super::mcp_commands::list_legacy_mcp_tools,
-        super::mcp_commands::start_legacy_mcp_tool_call,
-        super::mcp_commands::call_legacy_mcp_tool,
-        super::mcp_commands::cancel_legacy_mcp_tool_call,
         // Content commands
         super::content_commands::initialize_default_content,
         super::content_commands::is_default_content_initialized,
@@ -200,11 +181,6 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         super::asset_commands::download_asset,
         super::asset_commands::delete_asset,
         super::asset_commands::get_character_assets,
-        // Character expression sprite commands
-        super::sprite_commands::list_sprites,
-        super::sprite_commands::upload_sprite,
-        super::sprite_commands::upload_sprite_pack,
-        super::sprite_commands::delete_sprite,
         // Data archive commands
         super::data_archive_commands::import_data_archive_from_picker,
         super::data_archive_commands::start_export_data_archive,
@@ -215,42 +191,6 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         // iOS file bridge commands
         // Extension commands
         super::extension_commands::get_extensions,
-        super::extension_commands::install_extension,
-        super::extension_commands::update_extension,
-        super::extension_commands::delete_extension,
-        super::extension_commands::get_extension_version,
-        super::extension_commands::get_extension_branches,
-        super::extension_commands::switch_extension_branch,
-        super::extension_commands::move_extension,
-        super::lan_sync_commands::lan_sync_get_status,
-        super::lan_sync_commands::lan_sync_start_server,
-        super::lan_sync_commands::lan_sync_stop_server,
-        super::lan_sync_commands::lan_sync_discover_devices,
-        super::lan_sync_commands::lan_sync_connect_address,
-        super::lan_sync_commands::lan_sync_set_device_name,
-        super::lan_sync_commands::lan_sync_pair_device,
-        super::lan_sync_commands::lan_sync_get_pairing_info,
-        super::lan_sync_commands::lan_sync_request_pairing,
-        super::lan_sync_commands::lan_sync_review_pairing,
-        super::lan_sync_commands::lan_sync_list_devices,
-        super::lan_sync_commands::lan_sync_remove_device,
-        super::lan_sync_commands::lan_sync_sync_from_device,
-        super::lan_sync_commands::lan_sync_push_to_device,
-        super::lan_sync_commands::lan_sync_set_sync_mode,
-        super::lan_sync_commands::lan_sync_clear_sync_mode_override,
-        super::lan_sync_commands::lan_sync_set_overwrite_policy,
-        // Sync automation commands
-        super::sync_automation_commands::sync_automation_get_config,
-        super::sync_automation_commands::sync_automation_update_config,
-        super::sync_automation_commands::sync_automation_get_status,
-        // Shared sync commands
-        super::sync_commands::sync_get_dataset_catalog,
-        // TT-Sync commands
-        super::tt_sync_commands::tt_sync_pair,
-        super::tt_sync_commands::tt_sync_list_servers,
-        super::tt_sync_commands::tt_sync_remove_server,
-        super::tt_sync_commands::tt_sync_pull,
-        super::tt_sync_commands::tt_sync_push,
         // Upload staging commands
         super::file_transfer_commands::pick_import_files,
         #[cfg(target_os = "android")]
@@ -388,37 +328,13 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         super::chat_completion_commands::generate_chat_completion,
         super::chat_completion_commands::start_chat_completion_stream,
         super::chat_completion_commands::preview_chat_completion_request,
-        // Text completion commands
-        super::text_completion_commands::get_text_completions_status,
-        super::text_completion_commands::get_text_completions_props,
-        super::text_completion_commands::generate_text_completion,
-        super::text_completion_commands::start_text_completion_stream,
-        super::text_completion_commands::encode_text_completion_tokens,
-        super::text_completion_commands::download_ollama_model,
-        super::text_completion_commands::download_tabby_model,
-        // AI Horde commands
-        super::horde_commands::check_horde_status,
-        super::horde_commands::get_horde_text_workers,
-        super::horde_commands::get_horde_text_models,
-        super::horde_commands::get_horde_user_info,
-        super::horde_commands::start_horde_text_stream,
         // Generation commands shared by every API family
         super::generation_commands::get_generation_notification_state,
         super::generation_commands::read_generation_stream,
         super::generation_commands::close_generation_stream,
         super::generation_commands::cancel_generation,
-        // SearXNG compatibility search
-        super::searxng_search_commands::search_searxng,
         // CORS proxy compatibility
         super::cors_proxy_commands::send_cors_proxy_request,
-        // Stable diffusion (local chain) commands
-        super::stable_diffusion_commands::sd_handle,
-        super::stable_diffusion_commands::cancel_sd_request,
-        super::vector_commands::vector_handle,
-        // Translate commands
-        super::translate_commands::translate_text,
-        // TTS commands
-        super::tts_commands::tts_handle,
         // Tokenizer commands
         super::tokenizer_commands::count_openai_tokens_batch,
         super::tokenizer_commands::count_openai_token_prefixes,

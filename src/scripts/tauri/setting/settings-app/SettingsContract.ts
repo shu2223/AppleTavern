@@ -204,7 +204,6 @@ export type SettingsActions = {
     openFrontendLogs: () => Promise<unknown>;
     openBackendLogs: () => Promise<unknown>;
     openRequestInspector: () => Promise<unknown>;
-    openSync: () => Promise<unknown>;
 };
 
 export type SettingsMountOptions = {
@@ -234,7 +233,6 @@ const REQUIRED_ACTIONS = [
     'openFrontendLogs',
     'openBackendLogs',
     'openRequestInspector',
-    'openSync',
 ] as const;
 
 /** Validates the parts of the JS host boundary that TypeScript cannot see. */

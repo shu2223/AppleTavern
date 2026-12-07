@@ -245,8 +245,6 @@ test('reasoning shares the live lane, stays bounded, and replaces retries indepe
     expect(lane.items()[0]?.live).toMatchObject({ tail: '…l2\nl3\n思考', truncated: true, streamTone: 'reasoning', toolLabel: '', expanded: false });
     handler({ type: 'responseAppend', invocationId: 'inv_root', text: '', reasoning: '', toolIds: ['builtin:workspace.read_file'] });
     expect(lane.items()[0]?.live).toMatchObject({ toolLabel: 'reading a file', tail: '…l2\nl3\n思考' });
-    handler({ type: 'responseAppend', invocationId: 'inv_root', text: '', reasoning: '', toolIds: ['mcp/a:search', 'mcp/b:search'] });
-    expect(lane.items()[0]?.live).toMatchObject({ toolLabel: 'reading a file · search [mcp/a:search] · search [mcp/b:search]' });
     handler({ type: 'responseReplace', response: { ...reasoning, invocationId: 'child', invocationExitPolicy: 'task_return_required' } });
     handler({ type: 'responseAppend', toolIds: [], invocationId: 'child', text: '', reasoning: 'hidden' });
     expect(lane.items()).toHaveLength(2);

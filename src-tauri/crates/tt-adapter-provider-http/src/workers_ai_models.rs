@@ -1,45 +1,6 @@
-use reqwest::header::{ACCEPT, AUTHORIZATION};
-use reqwest::{Client, StatusCode};
 use serde_json::Value;
 
-use tt_adapter_http::upstream;
 use tt_domain::errors::DomainError;
-use tt_domain::models::workers_ai::WorkersAiAccount;
-
-pub(crate) async fn fetch_workers_ai_models(
-    client: &Client,
-    api_key: &str,
-    account: &WorkersAiAccount,
-    task: &str,
-    per_page: u16,
-) -> Result<Vec<Value>, DomainError> {
-    let mut url = account.ai_url("models/search")?;
-    url.query_pairs_mut()
-        .append_pair("task", task)
-        .append_pair("per_page", &per_page.to_string());
-
-    let response = client
-        .get(url)
-        .header(ACCEPT, "application/json")
-        .header(AUTHORIZATION, format!("Bearer {api_key}"))
-        .send()
-        .await
-        .map_err(upstream::request_failure)?;
-
-    if !response.status().is_success() {
-        return Err(map_workers_ai_models_error(response).await);
-    }
-
-    let body = serde_json::from_slice::<Value>(&upstream::read_body(response).await?).map_err(
-        |error| {
-            DomainError::InternalError(format!(
-                "Cloudflare Workers AI models JSON is invalid: {error}"
-            ))
-        },
-    )?;
-
-    parse_workers_ai_models(body)
-}
 
 pub(crate) fn workers_ai_model_name(model: &Value) -> Result<&str, DomainError> {
     model
@@ -75,33 +36,6 @@ pub(crate) fn with_workers_ai_model_id(mut model: Value) -> Result<Value, Domain
     // Only an object has a name, so indexing inserts instead of panicking.
     model["id"] = Value::String(name);
     Ok(model)
-}
-
-async fn map_workers_ai_models_error(response: reqwest::Response) -> DomainError {
-    let status = response.status();
-    let detail = response.text().await.unwrap_or_default();
-    let detail = detail.trim();
-    let message = if detail.is_empty() {
-        format!(
-            "Cloudflare Workers AI models request failed with status {}",
-            status.as_u16()
-        )
-    } else {
-        format!(
-            "Cloudflare Workers AI models request failed with status {}: {detail}",
-            status.as_u16()
-        )
-    };
-
-    match status {
-        StatusCode::BAD_REQUEST => DomainError::InvalidData(message),
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-            DomainError::AuthenticationError(message)
-        }
-        StatusCode::TOO_MANY_REQUESTS => DomainError::rate_limited(message),
-        status if status.is_server_error() => DomainError::transient(message),
-        _ => DomainError::InternalError(message),
-    }
 }
 
 #[cfg(test)]

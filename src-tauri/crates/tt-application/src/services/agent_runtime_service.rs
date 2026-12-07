@@ -13,7 +13,6 @@ use crate::services::agent_profile_service::{
 };
 use crate::services::agent_tools::{AgentToolDispatcher, BuiltinAgentToolRegistry};
 use crate::services::llm_connection_service::LlmConnectionService;
-use crate::services::mcp_service::McpService;
 use crate::services::prompt_assembly_service::PromptAssemblyService;
 use crate::services::skill_service::SkillService;
 use tt_domain::models::agent::profile::ResolvedAgentProfile;
@@ -149,7 +148,6 @@ pub struct AgentRuntimeService {
     llm_connection_service: Arc<LlmConnectionService>,
     prompt_assembly_service: Arc<PromptAssemblyService>,
     skill_service: Arc<SkillService>,
-    mcp_service: Arc<McpService>,
     extension_tools: Arc<dyn tt_ports::extension_tools::ExtensionTools>,
     tokenization: Arc<crate::services::tokenization_service::TokenizationService>,
     tool_image_normalizer: Arc<dyn tt_ports::tool_images::ToolImageNormalizer>,
@@ -180,7 +178,6 @@ impl AgentRuntimeService {
         profile_service: Arc<AgentProfileService>,
         llm_connection_service: Arc<LlmConnectionService>,
         prompt_assembly_service: Arc<PromptAssemblyService>,
-        mcp_service: Arc<McpService>,
         workspace_shell: Arc<dyn WorkspaceShell>,
         extension_tools: Arc<dyn tt_ports::extension_tools::ExtensionTools>,
         tokenization: Arc<crate::services::tokenization_service::TokenizationService>,
@@ -206,7 +203,6 @@ impl AgentRuntimeService {
             llm_connection_service,
             prompt_assembly_service,
             skill_service,
-            mcp_service,
             extension_tools,
             tokenization,
             tool_image_normalizer,

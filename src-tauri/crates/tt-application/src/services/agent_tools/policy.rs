@@ -191,54 +191,6 @@ fn allocate_model_alias(name: &str, used: &HashSet<String>) -> String {
     unreachable!("an increasing numeric suffix always yields a unique alias")
 }
 
-fn normalize_alias_segment(value: &str, fallback: &str) -> String {
-    let mut normalized = String::new();
-    let mut last_was_underscore = false;
-    for character in value.chars() {
-        let character = if character.is_ascii_alphanumeric() || character == '-' {
-            character
-        } else {
-            '_'
-        };
-        if character == '_' {
-            if last_was_underscore {
-                continue;
-            }
-            last_was_underscore = true;
-        } else {
-            last_was_underscore = false;
-        }
-        normalized.push(character);
-    }
-    let normalized = normalized.trim_matches('_');
-    if normalized.is_empty() {
-        fallback.to_string()
-    } else {
-        normalized.to_string()
-    }
-}
-
-pub(crate) fn mcp_model_name(server_name: &str, tool_name: &str) -> String {
-    let server = normalize_alias_segment(server_name, "server");
-    let tool = normalize_alias_segment(tool_name, "tool");
-    const PREFIX: &str = "mcp__";
-    const SEPARATOR: &str = "__";
-    let available = MAX_MODEL_ALIAS_BYTES - PREFIX.len() - SEPARATOR.len();
-    let (server_len, tool_len) = if server.len() + tool.len() <= available {
-        (server.len(), tool.len())
-    } else {
-        let server_len = server.len().min(20).min(available / 2);
-        let tool_len = tool.len().min(available - server_len);
-        let server_len = server.len().min(available - tool_len);
-        (server_len, tool_len)
-    };
-    format!(
-        "{PREFIX}{}{SEPARATOR}{}",
-        &server[..server_len],
-        &tool[..tool_len]
-    )
-}
-
 pub(crate) fn project_agent_model_tools(
     snapshot: &InvocationToolSnapshot,
     turn: &ToolTurnContract,
@@ -276,19 +228,19 @@ pub(crate) fn project_agent_model_tools(
 mod tests {
     use std::collections::HashSet;
 
-    use super::{MAX_MODEL_ALIAS_BYTES, allocate_model_alias, mcp_model_name};
+    use super::{MAX_MODEL_ALIAS_BYTES, allocate_model_alias};
 
     #[test]
     fn model_aliases_remain_valid_and_unique_after_normalization_and_truncation() {
-        let mcp_name = mcp_model_name(&"server".repeat(30), &"tool".repeat(40));
+        let long_name = format!("{}__{}", "server".repeat(10), "tool".repeat(15));
         let mut used = HashSet::new();
         for name in [
             "read.state".to_string(),
             "read_state".to_string(),
             "界".repeat(80),
             "界".repeat(81),
-            mcp_name.clone(),
-            mcp_name,
+            long_name.clone(),
+            long_name,
         ] {
             let alias = allocate_model_alias(&name, &used);
             assert!(!alias.is_empty() && alias.len() <= MAX_MODEL_ALIAS_BYTES);

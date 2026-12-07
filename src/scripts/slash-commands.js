@@ -3772,24 +3772,6 @@ export function initDefaultSlashCommands() {
     }));
 
     SlashCommandParser.addCommandObject(SlashCommand.fromProps({
-        name: 'syncpanel',
-        aliases: ['lansync'],
-        callback: async () => {
-            if (getActiveIosPolicyCapabilities()?.sync?.lan === false) {
-                toastr.error(t`LAN Sync is disabled by the active iOS policy.`);
-                return '';
-            }
-
-            return runTauriTavernPanelSlashCommand(async () => {
-                const { openSyncPopup } = await import('./tauri/setting/setting-panel/sync-popup.js');
-                await openSyncPopup();
-            }, (message) => toastr.error(t`Failed to open LAN Sync panel: ${message}`));
-        },
-        helpString: t`Open the LAN Sync panel (TauriTavern only).`,
-    }));
-
-
-    SlashCommandParser.addCommandObject(SlashCommand.fromProps({
         name: 'beep',
         aliases: ['ding'],
         returns: t`an empty string`,

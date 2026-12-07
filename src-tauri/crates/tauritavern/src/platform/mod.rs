@@ -12,9 +12,6 @@ pub mod ios_ui;
 #[cfg(target_os = "ios")]
 pub mod ios_window_layout;
 pub mod ipc;
-pub mod lan_discovery;
-#[cfg(target_os = "android")]
-pub mod speech_synthesis;
 pub mod viewport_capture;
 pub mod window_layout;
 #[cfg(any(target_os = "android", target_env = "ohos"))]

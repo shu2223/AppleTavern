@@ -210,17 +210,7 @@
         "apiUrl": "http://localhost:5100",
         "apiKey": "",
         "autoConnect": false,
-        "disabledExtensions": [
-            "caption",
-            "expressions",
-            "gallery",
-            "memory",
-            "stable-diffusion",
-            "token-counter",
-            "vectors",
-            "translate",
-            "tts"
-        ],
+        "disabledExtensions": [],
         "expressionOverrides": [],
         "memory": {
             "minLongMemory": 16,

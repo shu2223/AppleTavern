@@ -280,7 +280,6 @@ async fn start_import_runs_executor_initializer_reconciler_and_cleanup() {
     let initializer = Arc::new(RecordingInitializer::default());
     let reconciler = Arc::new(RecordingReconciler::default());
     let service = DataArchiveService::new(
-        test_database_service(),
         jobs,
         tokio::runtime::Handle::current(),
         Arc::new(RecordingExecutor::import_ok(
@@ -335,7 +334,6 @@ async fn start_import_with_no_local_mutation_skips_initializer_and_reconciler() 
     let initializer = Arc::new(RecordingInitializer::default());
     let reconciler = Arc::new(RecordingReconciler::default());
     let service = DataArchiveService::new(
-        test_database_service(),
         jobs,
         tokio::runtime::Handle::current(),
         Arc::new(RecordingExecutor::import_ok_without_local_mutation(
@@ -384,7 +382,6 @@ async fn partial_import_failure_initializes_reconciles_and_reports_local_mutatio
     let reconciler = Arc::new(RecordingReconciler::default());
     let local_applied = import_local_applied();
     let service = DataArchiveService::new(
-        test_database_service(),
         jobs,
         tokio::runtime::Handle::current(),
         Arc::new(RecordingExecutor::import_error(
@@ -430,7 +427,6 @@ async fn partial_import_cancel_initializes_reconciles_and_reports_local_mutation
     let reconciler = Arc::new(RecordingReconciler::default());
     let local_applied = import_local_applied();
     let service = DataArchiveService::new(
-        test_database_service(),
         jobs,
         tokio::runtime::Handle::current(),
         Arc::new(RecordingExecutor::import_error(
@@ -473,7 +469,6 @@ async fn partial_import_failure_reports_reconcile_error() {
     }));
     let local_applied = import_local_applied();
     let service = DataArchiveService::new(
-        test_database_service(),
         jobs,
         tokio::runtime::Handle::current(),
         Arc::new(RecordingExecutor::import_error(
@@ -507,7 +502,6 @@ async fn start_export_cleans_partial_archive_on_failure() {
         file_name: "tauritavern-data.zip".to_string(),
     }));
     let service = DataArchiveService::new(
-        test_database_service(),
         jobs,
         tokio::runtime::Handle::current(),
         Arc::new(RecordingExecutor::export_error(DomainError::InternalError(
@@ -537,7 +531,6 @@ async fn export_artifact_is_claimed_once_and_disposed_when_delivery_ends() {
         .expect("mark completed export");
     jobs.insert("job-1", job).expect("insert job");
     let service = DataArchiveService::new(
-        test_database_service(),
         jobs.clone(),
         tokio::runtime::Handle::current(),
         Arc::new(RecordingExecutor::default()),
@@ -575,22 +568,4 @@ async fn export_artifact_is_claimed_once_and_disposed_when_delivery_ends() {
             .as_deref(),
         Some(DATA_ARCHIVE_ARTIFACT_DISPOSED)
     );
-}
-
-struct EmptyDatabase;
-
-#[async_trait::async_trait]
-impl tt_ports::database::DatabaseBackend for EmptyDatabase {
-    async fn execute(
-        &self,
-        _: tt_contracts::database::DatabaseRequest,
-    ) -> Result<tt_contracts::database::DatabaseResponse, DomainError> {
-        Ok(tt_contracts::database::DatabaseResponse::Unit)
-    }
-}
-
-fn test_database_service() -> Arc<crate::services::database_service::DatabaseService> {
-    Arc::new(crate::services::database_service::DatabaseService::new(
-        Arc::new(EmptyDatabase),
-    ))
 }

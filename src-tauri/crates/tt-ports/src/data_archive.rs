@@ -88,3 +88,8 @@ pub trait DataArchiveFileGateway: Send + Sync {
 pub trait DataRootInitializer: Send + Sync {
     async fn initialize_data_root(&self, data_root: &Path) -> Result<(), DomainError>;
 }
+
+#[async_trait]
+pub trait DataChangeReconciler: Send + Sync {
+    async fn reconcile(&self, reason: &str) -> Result<(), DomainError>;
+}

@@ -6,7 +6,7 @@ import ts from 'typescript';
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const HOST = 'src-tauri/crates/tauritavern/src/';
 const IDENTITY = 'src/scripts/util/host-identity.js';
-const HOST_IDENTITY_OWNERS = new Set([IDENTITY, 'src/tauri/web-host/install.js']);
+const HOST_IDENTITY_OWNERS = new Set([IDENTITY]);
 const FRONTEND_DOC = 'docs/FrontendGuide.md §2.1（宿主身份）';
 const BACKEND_DOC = 'docs/BackendStructure.md §6.4（平台事实）';
 // These own browser compatibility or diagnostics, not native host identity.
