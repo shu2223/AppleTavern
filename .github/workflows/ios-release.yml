@@ -50,6 +50,12 @@ jobs:
       - run: pnpm run test:app
       - run: pnpm run web:build
 
+      - name: Prepare iOS default assets
+        run: |
+          rm -rf src-tauri/crates/tauritavern/gen/apple/assets/default
+          mkdir -p src-tauri/crates/tauritavern/gen/apple/assets
+          cp -R default src-tauri/crates/tauritavern/gen/apple/assets/
+
       - name: Archive iOS app (unsigned arm64)
         env:
           TAURITAVERN_IOS_POLICY_PROFILE: full
@@ -60,7 +66,7 @@ jobs:
           xcodebuild archive \
             -project src-tauri/crates/tauritavern/gen/apple/tauritavern.xcodeproj \
             -scheme tauritavern_iOS \
-            -configuration Release \
+            -configuration release \
             -sdk iphoneos \
             -destination "generic/platform=iOS" \
             -archivePath "$PWD/build/AppleTavern.xcarchive" \
