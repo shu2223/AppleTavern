@@ -1,7 +1,7 @@
 {
   "name": "appletavern",
   "private": true,
-  "version": "1.0.1",
+  "version": "1.0.2",
   "type": "module",
   "packageManager": "pnpm@11.22.0",
   "scripts": {

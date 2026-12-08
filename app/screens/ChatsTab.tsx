@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertDialog,
   Avatar,
@@ -12,34 +12,78 @@ import { useApp } from '../state/AppContext.tsx';
 
 function SwipeableChatRow({
   item,
+  isOpen,
+  hasAnyOpenSwipe,
+  onOpenChange,
+  onCloseAllSwipes,
   onOpen,
   onTogglePin,
   onDelete,
 }: {
   item: ChatSummary;
+  isOpen: boolean;
+  hasAnyOpenSwipe: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCloseAllSwipes: () => void;
   onOpen: () => void;
   onTogglePin: () => void;
   onDelete: () => void;
 }) {
+  const leftRevealWidth = item.pinned ? 116 : 84;
+  const rightRevealWidth = 84;
   const [offsetX, setOffsetX] = useState(0);
-  const startXRef = useRef<number | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const offsetRef = useRef(0);
+  const touchStartRef = useRef<{ x: number; y: number; baseOffset: number } | null>(null);
+  const lockRef = useRef<'none' | 'horizontal' | 'vertical'>('none');
+  const didDragRef = useRef(false);
 
-  const handleTouchStart = (x: number) => {
-    startXRef.current = x;
+  useEffect(() => {
+    if (!isOpen && offsetRef.current !== 0) {
+      offsetRef.current = 0;
+      setOffsetX(0);
+    }
+  }, [isOpen]);
+
+  const handleTouchStart = (x: number, y: number) => {
+    touchStartRef.current = { x, y, baseOffset: offsetRef.current };
+    lockRef.current = 'none';
+    didDragRef.current = false;
   };
 
-  const handleTouchMove = (x: number) => {
-    if (startXRef.current === null) return;
-    const dx = x - startXRef.current;
-    if (dx > 0) setOffsetX(Math.min(88, dx));
-    else setOffsetX(Math.max(-88, dx));
+  const handleTouchMove = (x: number, y: number) => {
+    if (!touchStartRef.current) return;
+    const dx = x - touchStartRef.current.x;
+    const dy = y - touchStartRef.current.y;
+    if (lockRef.current === 'none') {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      lockRef.current = Math.abs(dy) > Math.abs(dx) ? 'vertical' : 'horizontal';
+    }
+    if (lockRef.current === 'vertical') return;
+    setDragging(true);
+    didDragRef.current = true;
+    const raw = touchStartRef.current.baseOffset + dx;
+    const clamped = Math.max(-rightRevealWidth - 12, Math.min(leftRevealWidth + 12, raw));
+    offsetRef.current = clamped;
+    setOffsetX(clamped);
   };
 
   const handleTouchEnd = () => {
-    if (offsetX > 44) setOffsetX(80);
-    else if (offsetX < -44) setOffsetX(-80);
-    else setOffsetX(0);
-    startXRef.current = null;
+    touchStartRef.current = null;
+    setDragging(false);
+    if (lockRef.current === 'horizontal') {
+      const cur = offsetRef.current;
+      const snapped =
+        cur > leftRevealWidth * 0.45
+          ? leftRevealWidth
+          : cur < -rightRevealWidth * 0.45
+            ? -rightRevealWidth
+            : 0;
+      offsetRef.current = snapped;
+      setOffsetX(snapped);
+      onOpenChange(snapped !== 0);
+    }
+    lockRef.current = 'none';
   };
 
   return (
@@ -48,8 +92,11 @@ function SwipeableChatRow({
         <button
           type="button"
           className="swipe-action-btn pin"
+          style={{ width: leftRevealWidth }}
           onClick={() => {
+            offsetRef.current = 0;
             setOffsetX(0);
+            onOpenChange(false);
             onTogglePin();
           }}
         >
@@ -61,8 +108,11 @@ function SwipeableChatRow({
         <button
           type="button"
           className="swipe-action-btn delete"
+          style={{ width: rightRevealWidth }}
           onClick={() => {
+            offsetRef.current = 0;
             setOffsetX(0);
+            onOpenChange(false);
             onDelete();
           }}
         >
@@ -72,14 +122,25 @@ function SwipeableChatRow({
       </div>
       <button
         type="button"
-        className="chat-row"
+        className={`chat-row${dragging ? ' dragging' : ''}`}
         style={{ transform: `translateX(${offsetX}px)` }}
-        onTouchStart={(e) => handleTouchStart(e.touches[0].clientX)}
-        onTouchMove={(e) => handleTouchMove(e.touches[0].clientX)}
+        onTouchStart={(e) => handleTouchStart(e.touches[0].clientX, e.touches[0].clientY)}
+        onTouchMove={(e) => handleTouchMove(e.touches[0].clientX, e.touches[0].clientY)}
         onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchEnd}
         onClick={() => {
-          if (Math.abs(offsetX) > 10) {
+          if (didDragRef.current) {
+            didDragRef.current = false;
+            return;
+          }
+          if (Math.abs(offsetRef.current) > 4) {
+            offsetRef.current = 0;
             setOffsetX(0);
+            onOpenChange(false);
+            return;
+          }
+          if (hasAnyOpenSwipe) {
+            onCloseAllSwipes();
             return;
           }
           onOpen();
@@ -105,6 +166,7 @@ function SwipeableChatRow({
 
 export function ChatsTab() {
   const {
+    loading,
     summaries,
     characters,
     connections,
@@ -119,6 +181,7 @@ export function ChatsTab() {
   const [search, setSearch] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<ChatSummary | null>(null);
+  const [openSwipeKey, setOpenSwipeKey] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -135,7 +198,11 @@ export function ChatsTab() {
     <div className="tab-viewport">
       <div
         className="tab-scroll"
-        onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 18)}
+        onScroll={(e) => {
+          const top = e.currentTarget.scrollTop;
+          setScrolled(top > 36);
+          if (top > 4 && openSwipeKey) setOpenSwipeKey(null);
+        }}
       >
         <LargeTitleHeader
           title="对话"
@@ -155,7 +222,11 @@ export function ChatsTab() {
           }
         />
 
-        {filtered.length === 0 ? (
+        {loading && summaries.length === 0 ? (
+          <div className="empty-state">
+            <p className="empty-state-desc">正在读取本地对话记录…</p>
+          </div>
+        ) : filtered.length === 0 ? (
           <div className="empty-state">
             <div className="empty-state-icon">
               {hasModel ? <ChatBubbleIcon size={44} /> : <SparklesIcon size={44} />}
@@ -186,15 +257,26 @@ export function ChatsTab() {
           </div>
         ) : (
           <div className="chat-list">
-            {filtered.map((item) => (
-              <SwipeableChatRow
-                key={`${item.characterId}::${item.fileName}`}
-                item={item}
-                onOpen={() => void openChat(item.characterId, item.fileName)}
-                onTogglePin={() => void togglePinChat(item.characterId, item.fileName)}
-                onDelete={() => setPendingDelete(item)}
-              />
-            ))}
+            {filtered.map((item) => {
+              const rowKey = `${item.characterId}::${item.fileName}`;
+              return (
+                <SwipeableChatRow
+                  key={rowKey}
+                  item={item}
+                  isOpen={openSwipeKey === rowKey}
+                  hasAnyOpenSwipe={openSwipeKey !== null}
+                  onOpenChange={(open) =>
+                    setOpenSwipeKey((prev) =>
+                      open ? rowKey : prev === rowKey ? null : prev,
+                    )
+                  }
+                  onCloseAllSwipes={() => setOpenSwipeKey(null)}
+                  onOpen={() => void openChat(item.characterId, item.fileName)}
+                  onTogglePin={() => void togglePinChat(item.characterId, item.fileName)}
+                  onDelete={() => setPendingDelete(item)}
+                />
+              );
+            })}
           </div>
         )}
       </div>

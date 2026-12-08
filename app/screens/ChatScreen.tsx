@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { hostBridge } from '../bridge/hostBridge.ts';
+import { formatHostError, hostBridge } from '../bridge/hostBridge.ts';
 import {
   AlertDialog,
   Avatar,
@@ -45,6 +45,7 @@ export function ChatScreen() {
     connections,
     preferences,
     startNewChatWithCharacter,
+    refreshAll,
     showToast,
   } = useApp();
 
@@ -74,12 +75,19 @@ export function ChatScreen() {
   const [editingMsg, setEditingMsg] = useState<ChatMessage | null>(null);
   const [editDraft, setEditDraft] = useState('');
   const [pendingDeleteMsg, setPendingDeleteMsg] = useState<ChatMessage | null>(null);
+  const [pendingRegenMsg, setPendingRegenMsg] = useState<ChatMessage | null>(null);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const longPressTimer = useRef<number | null>(null);
   const swipeStartX = useRef<number | null>(null);
+  const touchOriginRef = useRef<{ x: number; y: number } | null>(null);
   const dragStartY = useRef<number | null>(null);
+  const isNearBottomRef = useRef(true);
+  const generationIdRef = useRef(0);
+  const streamingRef = useRef(false);
+  const stoppingRef = useRef(false);
+  const mountedRef = useRef(true);
 
   const scrollToBottom = () => {
     window.requestAnimationFrame(() => {
@@ -90,15 +98,50 @@ export function ChatScreen() {
   };
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      generationIdRef.current += 1;
+      if (longPressTimer.current) {
+        window.clearTimeout(longPressTimer.current);
+        longPressTimer.current = null;
+      }
+      if (streamingRef.current) {
+        void hostBridge.cancelStream();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    isNearBottomRef.current = true;
     scrollToBottom();
-  }, [session.fileName, session.messages.length]);
+  }, [session.characterId, session.fileName]);
+
+  useEffect(() => {
+    if (isNearBottomRef.current) {
+      scrollToBottom();
+    }
+  }, [session.messages.length]);
+
+  const cancelActiveStreamIfRunning = async () => {
+    if (!streamingRef.current) return;
+    generationIdRef.current += 1;
+    streamingRef.current = false;
+    stoppingRef.current = false;
+    setStreaming(false);
+    await hostBridge.cancelStream();
+  };
 
   const persistSession = async (next: ChatSession) => {
-    setActiveChat(next);
+    if (mountedRef.current) {
+      setActiveChat(next);
+    }
     try {
       await hostBridge.saveChat(next);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '保存对话失败', true);
+      if (mountedRef.current) {
+        showToast(formatHostError(err, '保存对话失败'), true);
+      }
     }
   };
 
@@ -110,9 +153,7 @@ export function ChatScreen() {
     const preset =
       presets.find((p) => p.name === (session.presetName || preferences.activePresetName)) ??
       presets[0];
-    const activeWbNames = new Set(
-      session.worldBooks.length > 0 ? session.worldBooks : preferences.enabledWorldBooks,
-    );
+    const activeWbNames = new Set(session.worldBooks ?? preferences.enabledWorldBooks);
     const activeWorldBooks = worldBooks.map((wb) => ({
       ...wb,
       enabled: activeWbNames.has(wb.name),
@@ -130,14 +171,35 @@ export function ChatScreen() {
     isAppendSwipe: boolean,
   ) => {
     const { persona, preset, activeWorldBooks, connection } = resolveContextConfig();
+    const genId = ++generationIdRef.current;
+    streamingRef.current = true;
+    stoppingRef.current = false;
     setStreaming(true);
+
+    if (isAppendSwipe) {
+      setActiveChat((prev) => {
+        if (
+          !prev ||
+          prev.characterId !== baseSession.characterId ||
+          prev.fileName !== baseSession.fileName
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          messages: prev.messages.map((m) =>
+            m.id === targetAssistantMsgId ? { ...m, content: '' } : m,
+          ),
+        };
+      });
+    }
 
     try {
       const historyForModel = isAppendSwipe
         ? baseSession.messages.filter((m) => m.id !== targetAssistantMsgId)
         : baseSession.messages.slice(0, -1);
 
-      const { fullText } = await hostBridge.streamReply({
+      const { fullText, cancelled } = await hostBridge.streamReply({
         character,
         persona,
         preset,
@@ -145,8 +207,15 @@ export function ChatScreen() {
         messages: historyForModel,
         connection,
         onDelta: (partial) => {
+          if (!mountedRef.current || genId !== generationIdRef.current) return;
           setActiveChat((prev) => {
-            if (!prev) return prev;
+            if (
+              !prev ||
+              prev.characterId !== baseSession.characterId ||
+              prev.fileName !== baseSession.fileName
+            ) {
+              return prev;
+            }
             return {
               ...prev,
               messages: prev.messages.map((m) =>
@@ -154,16 +223,29 @@ export function ChatScreen() {
               ),
             };
           });
-          scrollToBottom();
+          if (isNearBottomRef.current) {
+            scrollToBottom();
+          }
         },
       });
 
-      const finalText = fullText.trim() || '（模型未返回内容）';
+      if (!mountedRef.current || genId !== generationIdRef.current) return;
+
+      const trimmed = fullText.trim();
+      if (cancelled && !trimmed) {
+        if (isAppendSwipe) {
+          setActiveChat(baseSession);
+        } else {
+          const cleaned = baseSession.messages.filter((m) => m.id !== targetAssistantMsgId);
+          await persistSession({ ...baseSession, messages: cleaned });
+        }
+        return;
+      }
+
+      const finalText = trimmed || '（模型未返回内容）';
       const finalizedMessages = isAppendSwipe
         ? appendSwipeVersion(
-            baseSession.messages.map((m) =>
-              m.id === targetAssistantMsgId ? m : m,
-            ),
+            baseSession.messages,
             targetAssistantMsgId,
             finalText,
           )
@@ -174,17 +256,34 @@ export function ChatScreen() {
           );
 
       await persistSession({ ...baseSession, messages: finalizedMessages });
+      if (typeof document !== 'undefined' && document.hidden && preferences.notifyOnBackgroundDone) {
+        void hostBridge.showSystemNotification(character.name, finalText.slice(0, 80));
+      }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '生成失败', true);
+      if (!mountedRef.current || genId !== generationIdRef.current) return;
+      if (isAppendSwipe) {
+        setActiveChat(baseSession);
+      } else {
+        const cleaned = baseSession.messages.filter((m) => m.id !== targetAssistantMsgId);
+        await persistSession({ ...baseSession, messages: cleaned });
+      }
+      showToast(formatHostError(err, '生成失败'), true);
     } finally {
-      setStreaming(false);
+      if (genId === generationIdRef.current) {
+        streamingRef.current = false;
+        stoppingRef.current = false;
+        if (mountedRef.current) {
+          setStreaming(false);
+        }
+      }
     }
   };
 
   const handleSend = async () => {
-    if (streaming) {
+    if (streamingRef.current) {
+      if (stoppingRef.current) return;
+      stoppingRef.current = true;
       await hostBridge.cancelStream();
-      setStreaming(false);
       return;
     }
 
@@ -225,14 +324,15 @@ export function ChatScreen() {
 
     setInputText('');
     setAttachedImage(undefined);
+    isNearBottomRef.current = true;
     if (textareaRef.current) textareaRef.current.style.height = 'auto';
     await persistSession(updatedSession);
     scrollToBottom();
     await runAssistantGeneration(updatedSession, assistantMsgId, false);
   };
 
-  const handleRegenerateFrom = async (msg: ChatMessage) => {
-    if (streaming) return;
+  const executeRegenerateFrom = async (msg: ChatMessage) => {
+    if (streamingRef.current) return;
     const idx = session.messages.findIndex((m) => m.id === msg.id);
     if (idx === -1) return;
 
@@ -260,12 +360,28 @@ export function ChatScreen() {
       ...session,
       messages: [...truncated, placeholder],
     };
+    isNearBottomRef.current = true;
     await persistSession(nextSession);
     await runAssistantGeneration(nextSession, assistantMsgId, false);
   };
 
+  const requestRegenerateFrom = async (msg: ChatMessage) => {
+    if (streamingRef.current) return;
+    const idx = session.messages.findIndex((m) => m.id === msg.id);
+    if (idx === -1) return;
+    if (!msg.isUser && idx === 0) {
+      showToast('开场白无法直接重新生成，请先发送一条消息', true);
+      return;
+    }
+    if (idx < session.messages.length - 1) {
+      setPendingRegenMsg(msg);
+      return;
+    }
+    await executeRegenerateFrom(msg);
+  };
+
   const handleSwipe = async (msg: ChatMessage, direction: -1 | 1) => {
-    if (streaming) return;
+    if (streamingRef.current) return;
     const res = cycleMessageSwipe(session.messages, msg.id, direction);
     if (res.needsRegenerate) {
       await runAssistantGeneration(session, msg.id, true);
@@ -276,6 +392,7 @@ export function ChatScreen() {
 
   const handlePickImage = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
@@ -305,7 +422,9 @@ export function ChatScreen() {
           <button
             type="button"
             className="apple-btn-plain"
-            onClick={closeChat}
+            onClick={() => {
+              void cancelActiveStreamIfRunning().then(() => closeChat());
+            }}
             aria-label="返回"
           >
             <ChevronLeftIcon size={22} />
@@ -331,7 +450,11 @@ export function ChatScreen() {
             type="button"
             className="apple-icon-btn"
             aria-label="开启新对话"
-            onClick={() => void startNewChatWithCharacter(character)}
+            onClick={() => {
+              void cancelActiveStreamIfRunning().then(() =>
+                startNewChatWithCharacter(character),
+              );
+            }}
           >
             <PlusIcon size={22} />
           </button>
@@ -342,6 +465,10 @@ export function ChatScreen() {
       <div
         ref={scrollRef}
         className="chat-messages-scroll"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 72;
+        }}
         onTouchStart={(e) => {
           dragStartY.current = e.touches[0].clientY;
         }}
@@ -362,18 +489,24 @@ export function ChatScreen() {
               key={msg.id}
               className={`bubble-row ${msg.isUser ? 'user' : 'assistant'}`}
               onTouchStart={(e) => {
-                if (isLastAssistant) swipeStartX.current = e.touches[0].clientX;
+                if (streamingRef.current) return;
+                const touch = e.touches[0];
+                touchOriginRef.current = { x: touch.clientX, y: touch.clientY };
+                if (isLastAssistant) swipeStartX.current = touch.clientX;
+                if (longPressTimer.current) {
+                  window.clearTimeout(longPressTimer.current);
+                }
                 longPressTimer.current = window.setTimeout(() => {
                   setMenuMsg(msg);
                   longPressTimer.current = null;
                 }, 420);
               }}
               onTouchMove={(e) => {
-                if (
-                  longPressTimer.current &&
-                  swipeStartX.current !== null &&
-                  Math.abs(e.touches[0].clientX - swipeStartX.current) > 12
-                ) {
+                if (!touchOriginRef.current) return;
+                const touch = e.touches[0];
+                const dx = touch.clientX - touchOriginRef.current.x;
+                const dy = touch.clientY - touchOriginRef.current.y;
+                if (longPressTimer.current && (Math.abs(dx) > 10 || Math.abs(dy) > 10)) {
                   window.clearTimeout(longPressTimer.current);
                   longPressTimer.current = null;
                 }
@@ -383,16 +516,34 @@ export function ChatScreen() {
                   window.clearTimeout(longPressTimer.current);
                   longPressTimer.current = null;
                 }
-                if (isLastAssistant && swipeStartX.current !== null) {
-                  const dx = e.changedTouches[0].clientX - swipeStartX.current;
+                const origin = touchOriginRef.current;
+                touchOriginRef.current = null;
+                if (isLastAssistant && !streamingRef.current && swipeStartX.current !== null) {
+                  const touch = e.changedTouches[0];
+                  const dx = touch.clientX - swipeStartX.current;
+                  const dy = origin ? touch.clientY - origin.y : 0;
                   swipeStartX.current = null;
-                  if (dx > 52) void handleSwipe(msg, -1);
-                  else if (dx < -52) void handleSwipe(msg, 1);
+                  if (Math.abs(dx) > 52 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+                    if (dx > 0) void handleSwipe(msg, -1);
+                    else void handleSwipe(msg, 1);
+                  }
+                } else {
+                  swipeStartX.current = null;
                 }
+              }}
+              onTouchCancel={() => {
+                if (longPressTimer.current) {
+                  window.clearTimeout(longPressTimer.current);
+                  longPressTimer.current = null;
+                }
+                swipeStartX.current = null;
+                touchOriginRef.current = null;
               }}
               onContextMenu={(e) => {
                 e.preventDefault();
-                setMenuMsg(msg);
+                if (!streamingRef.current) {
+                  setMenuMsg(msg);
+                }
               }}
             >
               <div className="bubble">
@@ -485,12 +636,6 @@ export function ChatScreen() {
                 e.target.style.height = 'auto';
                 e.target.style.height = `${Math.min(120, e.target.scrollHeight)}px`;
               }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  void handleSend();
-                }
-              }}
             />
           </div>
 
@@ -517,8 +662,15 @@ export function ChatScreen() {
                   label: '复制全文',
                   icon: <CopyIcon size={17} />,
                   onSelect: () => {
-                    void navigator.clipboard?.writeText(menuMsg.content);
-                    showToast('已复制全文');
+                    const renderedText = substituteMacros(
+                      menuMsg.content,
+                      character.name,
+                      personaName,
+                    );
+                    void hostBridge
+                      .copyText(renderedText)
+                      .then(() => showToast('已复制全文'))
+                      .catch((err) => showToast(formatHostError(err, '复制失败'), true));
                   },
                 },
                 {
@@ -532,18 +684,26 @@ export function ChatScreen() {
                 {
                   label: '从这里重新生成',
                   icon: <RefreshIcon size={17} />,
-                  onSelect: () => void handleRegenerateFrom(menuMsg),
+                  onSelect: () => void requestRegenerateFrom(menuMsg),
                 },
                 {
                   label: '从这里分叉出新对话',
                   icon: <BranchIcon size={17} />,
                   onSelect: () => {
+                    if (streamingRef.current) return;
                     const forked = forkMessagesUpTo(session.messages, menuMsg.id);
-                    void startNewChatWithCharacter(character).then(async () => {
-                      const latest = await hostBridge.getCharacterChats(character.id);
-                      const newest = latest[0];
+                    void startNewChatWithCharacter(character).then(async (newest) => {
                       if (newest) {
-                        await persistSession({ ...newest, messages: forked });
+                        await persistSession({
+                          ...newest,
+                          messages: forked,
+                          personaName: session.personaName,
+                          userName: session.userName,
+                          worldBooks: session.worldBooks,
+                          presetName: session.presetName,
+                          wallpaperUrl: session.wallpaperUrl,
+                        });
+                        await refreshAll();
                         showToast('已分叉出新对话');
                       }
                     });
@@ -616,6 +776,23 @@ export function ChatScreen() {
         }}
       />
 
+      {/* Regenerate Earlier Turn Alert */}
+      <AlertDialog
+        open={Boolean(pendingRegenMsg)}
+        title="从这里重新生成？"
+        message="该条消息之后的后续对话将被移除，并重新生成回复。"
+        confirmLabel="重新生成"
+        destructive
+        onCancel={() => setPendingRegenMsg(null)}
+        onConfirm={() => {
+          const target = pendingRegenMsg;
+          setPendingRegenMsg(null);
+          if (target) {
+            void executeRegenerateFrom(target);
+          }
+        }}
+      />
+
       {/* Chat Control Sheet */}
       <ChatControlSheet
         open={controlOpen}
@@ -623,8 +800,14 @@ export function ChatScreen() {
         character={character}
         onClose={() => setControlOpen(false)}
         onUpdateSession={persistSession}
-        onSwitchBranch={(branch) => setActiveChat(branch)}
-        onNewBranch={() => void startNewChatWithCharacter(character)}
+        onSwitchBranch={(branch) => {
+          void cancelActiveStreamIfRunning().then(() => setActiveChat(branch));
+        }}
+        onNewBranch={() => {
+          void cancelActiveStreamIfRunning().then(() =>
+            startNewChatWithCharacter(character),
+          );
+        }}
       />
     </div>
   );

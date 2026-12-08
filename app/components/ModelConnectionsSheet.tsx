@@ -1,5 +1,10 @@
-import { useState } from 'react';
-import { hostBridge } from '../bridge/hostBridge.ts';
+import { useEffect, useState } from 'react';
+import {
+  defaultModelForSource,
+  formatHostError,
+  hostBridge,
+  PROVIDER_SECRET_KEYS,
+} from '../bridge/hostBridge.ts';
 import { AlertDialog, DetentSheet } from '../components/ApplePrimitives.tsx';
 import { CheckIcon, PlusIcon, TrashIcon } from '../components/Icons.tsx';
 import type { ModelConnectionProfile, ProviderSourceId } from '../domain/types.ts';
@@ -38,11 +43,24 @@ export function ModelConnectionsSheet({
   const [customUrl, setCustomUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [testing, setTesting] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<ModelConnectionProfile | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setEditing(null);
+      setPendingDelete(null);
+    }
+  }, [open]);
 
   const allowedSources = (Object.keys(SOURCE_LABELS) as ProviderSourceId[]).filter(
     (s) => policy.availableSources.includes(s) || (s === 'custom' && policy.allowEndpointOverrides),
   );
+
+  const activeConnectionId =
+    preferences.activeConnectionId ||
+    connections.find((c) => c.isActive)?.id ||
+    connections[0]?.id;
 
   const openEditor = (conn?: ModelConnectionProfile) => {
     if (conn) {
@@ -54,25 +72,45 @@ export function ModelConnectionsSheet({
       setApiKey('');
     } else {
       const defSource = allowedSources[0] ?? 'openai';
+      const defModel = defaultModelForSource(defSource);
       setEditing({
         id: `conn-${Date.now()}`,
         name: '',
         source: defSource,
-        model: defSource === 'claude' ? 'claude-3-5-sonnet-latest' : 'gpt-4o-mini',
+        model: defModel,
         isActive: connections.length === 0,
       });
       setName('');
       setSource(defSource);
-      setModel(defSource === 'claude' ? 'claude-3-5-sonnet-latest' : 'gpt-4o-mini');
+      setModel(defModel);
       setCustomUrl('');
       setApiKey('');
     }
   };
 
+  const handleSourceChange = (nextSource: ProviderSourceId) => {
+    setSource(nextSource);
+    if (!model.trim() || model.trim() === defaultModelForSource(source)) {
+      setModel(defaultModelForSource(nextSource));
+    }
+  };
+
+  const hasMatchingSavedSecret =
+    Boolean(editing?.secretId) &&
+    (!editing?.secretKey || editing.secretKey === PROVIDER_SECRET_KEYS[source]);
+
   const handleSave = async () => {
-    if (!editing) return;
+    if (!editing || saving) return;
     if (!model.trim()) {
       showToast('请填写模型名称', true);
+      return;
+    }
+    if (source === 'custom' && !customUrl.trim()) {
+      showToast('请填写兼容接入地址', true);
+      return;
+    }
+    if (source !== 'custom' && !apiKey.trim() && !hasMatchingSavedSecret) {
+      showToast('请填写通行密钥', true);
       return;
     }
     const profile: ModelConnectionProfile = {
@@ -83,28 +121,50 @@ export function ModelConnectionsSheet({
       customUrl: source === 'custom' ? customUrl.trim() : undefined,
       isActive: true,
     };
+    setSaving(true);
     try {
       await saveConnection(profile, apiKey);
       showToast('已保存并启用该连接方案');
       setEditing(null);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '保存连接失败', true);
+      showToast(formatHostError(err, '保存连接失败'), true);
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleTest = async () => {
-    if (!editing) return;
+    if (!editing || testing) return;
+    if (source === 'custom' && !customUrl.trim()) {
+      showToast('请填写兼容接入地址', true);
+      return;
+    }
     setTesting(true);
     try {
-      await hostBridge.testConnection({
+      const profile: ModelConnectionProfile = {
         ...editing,
+        name: name.trim() || `${SOURCE_LABELS[source]} · ${model.trim()}`,
         source,
         model: model.trim(),
         customUrl: source === 'custom' ? customUrl.trim() : undefined,
-      });
+      };
+      const res = await hostBridge.testConnection(profile, apiKey);
+      if (res.secretId) {
+        setEditing((prev) =>
+          prev
+            ? {
+                ...prev,
+                secretId: res.secretId,
+                secretKey: res.secretKey,
+                apiKeyHint: '已安全保存密钥',
+              }
+            : prev,
+        );
+        setApiKey('');
+      }
       showToast('连接畅通，可以正常对话');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '测通失败，请检查密钥与地址', true);
+      showToast(formatHostError(err, '测通失败，请检查密钥与地址'), true);
     } finally {
       setTesting(false);
     }
@@ -114,6 +174,7 @@ export function ModelConnectionsSheet({
     <DetentSheet
       open={open}
       title={editing ? '配置大模型' : '模型与通行密钥'}
+      closeLabel={editing ? '返回' : '关闭'}
       onClose={() => {
         if (editing) setEditing(null);
         else onClose();
@@ -124,9 +185,10 @@ export function ModelConnectionsSheet({
             type="button"
             className="apple-btn-plain"
             style={{ fontWeight: 600 }}
+            disabled={saving}
             onClick={() => void handleSave()}
           >
-            保存
+            {saving ? '保存中' : '保存'}
           </button>
         ) : (
           <button
@@ -163,7 +225,7 @@ export function ModelConnectionsSheet({
                   <select
                     className="apple-field-select"
                     value={source}
-                    onChange={(e) => setSource(e.target.value as ProviderSourceId)}
+                    onChange={(e) => handleSourceChange(e.target.value as ProviderSourceId)}
                   >
                     {allowedSources.map((s) => (
                       <option key={s} value={s}>
@@ -202,7 +264,7 @@ export function ModelConnectionsSheet({
               <div className="inset-row static">
                 <div className="inset-row-body">
                   <label className="apple-field-label">
-                    通行密钥{editing.secretId ? '（留空则保持原密钥）' : ''}
+                    通行密钥{hasMatchingSavedSecret ? '（留空则保持原密钥）' : ''}
                   </label>
                   <input
                     type="password"
@@ -233,7 +295,7 @@ export function ModelConnectionsSheet({
           <div className="inset-section-title">已保存的连接方案（点按切换）</div>
           <div className="inset-group">
             {connections.map((conn) => {
-              const active = conn.id === preferences.activeConnectionId || conn.isActive;
+              const active = conn.id === activeConnectionId;
               return (
                 <div key={conn.id} className="inset-row">
                   <button
@@ -302,8 +364,13 @@ export function ModelConnectionsSheet({
         destructive
         onCancel={() => setPendingDelete(null)}
         onConfirm={() => {
-          if (pendingDelete) void deleteConnection(pendingDelete.id);
+          const target = pendingDelete;
           setPendingDelete(null);
+          if (target) {
+            void deleteConnection(target.id).catch((err) =>
+              showToast(formatHostError(err, '删除连接失败'), true),
+            );
+          }
         }}
       />
     </DetentSheet>

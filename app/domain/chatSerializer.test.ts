@@ -67,7 +67,26 @@ test('serializeChatToJsonl produces SillyTavern-compatible header and message li
   const header = JSON.parse(lines[0]);
   assert.equal(header.character_name, '露娜');
   assert.deepEqual(header.chat_metadata.world_books, ['咖啡馆']);
+  assert.equal(header.chat_metadata.world_books_override, true);
   const msg = JSON.parse(lines[1]);
   assert.equal(msg.mes, '欢迎');
   assert.deepEqual(msg.extra.swipes, ['欢迎']);
+
+  const explicitEmpty = JSON.parse(
+    serializeChatToJsonl({ ...session, worldBooks: [] }).trim().split('\n')[0],
+  );
+  assert.deepEqual(explicitEmpty.chat_metadata.world_books, []);
+  assert.equal(explicitEmpty.chat_metadata.world_books_override, true);
+
+  const inherited = JSON.parse(
+    serializeChatToJsonl({
+      ...session,
+      worldBooks: undefined,
+      rawMetadata: { world_books: ['旧书'], world_books_override: true },
+    })
+      .trim()
+      .split('\n')[0],
+  );
+  assert.equal('world_books' in inherited.chat_metadata, false);
+  assert.equal('world_books_override' in inherited.chat_metadata, false);
 });

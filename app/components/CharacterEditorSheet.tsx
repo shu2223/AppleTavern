@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { formatHostError } from '../bridge/hostBridge.ts';
 import { Avatar, DetentSheet } from '../components/ApplePrimitives.tsx';
 import type { CharacterCard } from '../domain/types.ts';
 import { useApp } from '../state/AppContext.tsx';
@@ -41,6 +42,10 @@ export function CharacterEditorSheet({
       showToast('请填写角色名称', true);
       return;
     }
+    const remainingAlt = character?.alternateGreetings?.slice(1) ?? [];
+    const nextAltGreetings = altGreeting.trim()
+      ? [altGreeting.trim(), ...remainingAlt]
+      : remainingAlt;
     setSaving(true);
     try {
       await saveCharacter({
@@ -51,17 +56,18 @@ export function CharacterEditorSheet({
         personality: personality.trim(),
         scenario: scenario.trim(),
         firstMessage: firstMessage.trim(),
-        alternateGreetings: altGreeting.trim() ? [altGreeting.trim()] : [],
+        alternateGreetings: nextAltGreetings,
         systemPrompt: character?.systemPrompt ?? '',
         fav: character?.fav ?? false,
         linkedWorldBook,
         avatarUrl: character?.avatarUrl ?? '',
         dateLastChat: character?.dateLastChat ?? Date.now(),
+        rawCardJson: character?.rawCardJson,
       });
       showToast(character ? '已更新角色卡' : '已创建新角色');
       onClose();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '保存角色失败', true);
+      showToast(formatHostError(err, '保存角色失败'), true);
     } finally {
       setSaving(false);
     }

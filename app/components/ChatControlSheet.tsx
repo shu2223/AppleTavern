@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { hostBridge } from '../bridge/hostBridge.ts';
+import { formatHostError, hostBridge } from '../bridge/hostBridge.ts';
 import { AppleSwitch, Avatar, DetentSheet } from '../components/ApplePrimitives.tsx';
 import { BranchIcon, CheckIcon, PhotoIcon, PlusIcon, ShareIcon } from '../components/Icons.tsx';
-import { formatTimeShort, serializeChatToJsonl } from '../domain/chatSerializer.ts';
+import { formatTimeShort } from '../domain/chatSerializer.ts';
 import type { CharacterCard, ChatSession } from '../domain/types.ts';
 import { useApp } from '../state/AppContext.tsx';
 
@@ -42,12 +42,11 @@ export function ChatControlSheet({
 
   const activePresetName = session.presetName || preferences.activePresetName || presets[0]?.name || '';
 
-  const activeWorldSet = new Set(
-    session.worldBooks.length > 0 ? session.worldBooks : preferences.enabledWorldBooks,
-  );
+  const activeWorldSet = new Set(session.worldBooks ?? preferences.enabledWorldBooks);
 
   const handlePickWallpaper = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
@@ -60,15 +59,14 @@ export function ChatControlSheet({
   };
 
   const handleExportChat = () => {
-    const content = serializeChatToJsonl(session);
-    const blob = new Blob([content], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${character.name}-${session.fileName}`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast('已导出本场聊天记录');
+    void hostBridge
+      .exportChat(session, `${character.name}-${session.fileName}`)
+      .then((delivered) => {
+        if (delivered) {
+          showToast('已调起分享菜单');
+        }
+      })
+      .catch((err) => showToast(formatHostError(err, '导出聊天记录失败'), true));
   };
 
   return (

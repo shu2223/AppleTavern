@@ -17,6 +17,7 @@ import type {
   ModelConnectionProfile,
   PersonaItem,
   ProviderSourceId,
+  ThemeMode,
   WorldBook,
   WorldBookEntry,
 } from '../domain/types.ts';
@@ -41,6 +42,25 @@ export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && typeof window.__TAURI__?.core?.invoke === 'function';
 }
 
+export function formatHostError(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message.trim()) {
+    return err.message.trim();
+  }
+  if (typeof err === 'string' && err.trim()) {
+    return err.trim();
+  }
+  if (err && typeof err === 'object') {
+    const rec = err as Record<string, unknown>;
+    if (typeof rec.message === 'string' && rec.message.trim()) {
+      return rec.message.trim();
+    }
+    if (typeof rec.error === 'string' && rec.error.trim()) {
+      return rec.error.trim();
+    }
+  }
+  return fallback;
+}
+
 async function invoke<T = unknown>(
   cmd: string,
   args?: Record<string, unknown>,
@@ -54,10 +74,65 @@ async function invoke<T = unknown>(
 }
 
 const PREFS_SETTINGS_KEY = 'apple_tavern_preferences';
+const CUSTOM_PERSONAS_SETTINGS_KEY = 'apple_tavern_personas';
 const CHUNK_SIZE = 256 * 1024;
+
+export const PROVIDER_SECRET_KEYS: Record<ProviderSourceId, string> = {
+  openai: 'api_key_openai',
+  claude: 'api_key_claude',
+  makersuite: 'api_key_makersuite',
+  openrouter: 'api_key_openrouter',
+  deepseek: 'api_key_deepseek',
+  custom: 'api_key_custom',
+};
+
+export function defaultModelForSource(source: ProviderSourceId): string {
+  switch (source) {
+    case 'claude':
+      return 'claude-3-5-sonnet-latest';
+    case 'makersuite':
+      return 'gemini-2.5-flash';
+    case 'openrouter':
+      return 'openai/gpt-4o-mini';
+    case 'deepseek':
+      return 'deepseek-chat';
+    case 'openai':
+    case 'custom':
+    default:
+      return 'gpt-4o-mini';
+  }
+}
+
+export function normalizeCharacterStem(characterId: string): string {
+  return characterId.trim().replace(/\.png$/i, '');
+}
+
+export function normalizeConnectionId(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 128);
+  return cleaned || `conn-${Date.now()}`;
+}
 
 function encodeUtf8(text: string): Uint8Array {
   return new TextEncoder().encode(text);
+}
+
+function decodeUtf8Bytes(raw: unknown): Uint8Array {
+  if (raw instanceof ArrayBuffer) return new Uint8Array(raw);
+  if (ArrayBuffer.isView(raw)) {
+    return new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+  }
+  if (Array.isArray(raw)) {
+    return new Uint8Array(raw);
+  }
+  if (typeof raw === 'string') {
+    return encodeUtf8(raw);
+  }
+  return encodeUtf8(JSON.stringify(raw ?? {}));
 }
 
 function decodeUtf8(raw: unknown): string {
@@ -72,6 +147,22 @@ function decodeUtf8(raw: unknown): string {
   return JSON.stringify(raw ?? {});
 }
 
+export function extractClientVersion(raw: unknown): string {
+  if (typeof raw === 'string' && raw.trim()) {
+    return raw.trim();
+  }
+  if (raw && typeof raw === 'object') {
+    const rec = raw as Record<string, unknown>;
+    if (typeof rec.tauriVersion === 'string' && rec.tauriVersion.trim()) {
+      return rec.tauriVersion.trim();
+    }
+    if (typeof rec.pkgVersion === 'string' && rec.pkgVersion.trim()) {
+      return rec.pkgVersion.trim();
+    }
+  }
+  return '1.0.2';
+}
+
 async function commitBytes(
   beginCmd: string,
   appendCmd: string,
@@ -81,16 +172,20 @@ async function commitBytes(
   bytes: Uint8Array,
   extraFinishArgs: Record<string, unknown> = {},
 ): Promise<void> {
-  const begin = await invoke<{ sessionId: string }>(beginCmd, beginArgs);
+  const begin = await invoke<{ sessionId: string; maxFrameBytes?: number }>(beginCmd, beginArgs);
   const sessionId = begin.sessionId;
+  const frameLimit =
+    typeof begin.maxFrameBytes === 'number' && begin.maxFrameBytes >= 1024
+      ? Math.min(CHUNK_SIZE, begin.maxFrameBytes)
+      : CHUNK_SIZE;
   try {
     let offset = 0;
     while (offset < bytes.byteLength) {
-      const slice = bytes.subarray(offset, offset + CHUNK_SIZE);
+      const slice = bytes.slice(offset, offset + frameLimit);
       await window.__TAURI__!.core!.invoke(appendCmd, slice, {
         headers: {
-          'x-commit-session-id': sessionId,
-          'x-commit-offset': String(offset),
+          'session-id': sessionId,
+          'offset': String(offset),
         },
       });
       offset += slice.byteLength;
@@ -120,11 +215,13 @@ interface RawCharacterDto {
   creator_notes?: string;
   extensions?: Record<string, unknown> | null;
   character_book?: Record<string, unknown> | null;
+  json_data?: string | null;
 }
 
-function mapCharacterDto(dto: RawCharacterDto): CharacterCard {
+export function mapCharacterDto(dto: RawCharacterDto): CharacterCard {
   const ext = (dto.extensions ?? {}) as Record<string, unknown>;
   const world = typeof ext.world === 'string' ? ext.world : '';
+  const stem = normalizeCharacterStem(dto.avatar || '') || dto.name;
   const tagline =
     dto.creator_notes?.split('\n')[0]?.trim() ||
     dto.personality?.trim() ||
@@ -132,8 +229,8 @@ function mapCharacterDto(dto: RawCharacterDto): CharacterCard {
     '';
 
   return {
-    id: dto.avatar,
-    name: dto.name || dto.avatar.replace(/\.png$/i, ''),
+    id: stem,
+    name: dto.name || stem,
     tagline,
     description: dto.description || '',
     personality: dto.personality || '',
@@ -145,6 +242,7 @@ function mapCharacterDto(dto: RawCharacterDto): CharacterCard {
     linkedWorldBook: world,
     avatarUrl: dto.avatar ? `/characters/${encodeURIComponent(dto.avatar)}` : '',
     dateLastChat: dto.date_last_chat || 0,
+    rawCardJson: typeof dto.json_data === 'string' ? dto.json_data : undefined,
   };
 }
 
@@ -165,6 +263,7 @@ interface RawChatDto {
 }
 
 function mapChatDto(characterId: string, dto: RawChatDto): ChatSession {
+  const normalizedCharId = normalizeCharacterStem(characterId);
   const meta = (dto.chat_metadata ?? {}) as Record<string, unknown>;
   const messages: ChatMessage[] = (dto.messages ?? []).map((m, idx) => {
     const extra = (m.extra ?? {}) as Record<string, unknown>;
@@ -190,16 +289,21 @@ function mapChatDto(characterId: string, dto: RawChatDto): ChatSession {
   });
 
   return {
-    characterId,
+    characterId: normalizedCharId,
     characterName: dto.character_name,
     userName: dto.user_name || '我',
     fileName: dto.file_name,
     createDate: dto.create_date,
     messages,
-    personaName: typeof meta.persona_name === 'string' ? meta.persona_name : undefined,
-    worldBooks: Array.isArray(meta.world_books) ? (meta.world_books as string[]) : [],
-    presetName: typeof meta.preset_name === 'string' ? meta.preset_name : undefined,
-    wallpaperUrl: typeof meta.wallpaper_url === 'string' ? meta.wallpaper_url : undefined,
+    personaName: typeof meta.persona_name === 'string' && meta.persona_name ? meta.persona_name : undefined,
+    worldBooks:
+      meta.world_books_override === true && Array.isArray(meta.world_books)
+        ? (meta.world_books as string[])
+        : Array.isArray(meta.world_books) && meta.world_books.length > 0
+          ? (meta.world_books as string[])
+          : undefined,
+    presetName: typeof meta.preset_name === 'string' && meta.preset_name ? meta.preset_name : undefined,
+    wallpaperUrl: typeof meta.wallpaper_url === 'string' && meta.wallpaper_url ? meta.wallpaper_url : undefined,
     rawMetadata: meta,
   };
 }
@@ -221,7 +325,7 @@ function parseWorldBookJson(name: string, rawText: string, enabled: boolean): Wo
   }
 }
 
-function serializeWorldBook(book: WorldBook): string {
+export function serializeWorldBookPayload(book: WorldBook): string {
   const entries: Record<string, Record<string, unknown>> = {};
   book.entries.forEach((entry, idx) => {
     entries[entry.uid || String(idx)] = {
@@ -232,10 +336,267 @@ function serializeWorldBook(book: WorldBook): string {
       disable: !entry.enabled,
     };
   });
-  return JSON.stringify({ entries }, null, 2);
+  return JSON.stringify(
+    {
+      name: book.name,
+      data: { entries },
+    },
+    null,
+    2,
+  );
+}
+
+interface SillyTavernSettingsEnvelope {
+  settings?: string | Record<string, unknown>;
+  tauritavern_settings_revision?: unknown;
+  openai_settings?: unknown[];
+  openai_setting_names?: unknown[];
+  world_names?: unknown[];
+}
+
+function parseJsonRecord(raw: unknown): Record<string, unknown> {
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : {};
+    } catch {
+      return {};
+    }
+  }
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    return raw as Record<string, unknown>;
+  }
+  return {};
+}
+
+export function sanitizePreferences(raw: unknown): AppPreferences {
+  const rec = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const theme: ThemeMode =
+    rec.theme === 'light' || rec.theme === 'dark' || rec.theme === 'system'
+      ? rec.theme
+      : DEFAULT_APP_PREFERENCES.theme;
+  const rawScale = typeof rec.fontScaleIndex === 'number' ? Math.round(rec.fontScaleIndex) : 2;
+  const fontScaleIndex = Math.min(4, Math.max(0, Number.isFinite(rawScale) ? rawScale : 2));
+  const notifyOnBackgroundDone =
+    typeof rec.notifyOnBackgroundDone === 'boolean'
+      ? rec.notifyOnBackgroundDone
+      : DEFAULT_APP_PREFERENCES.notifyOnBackgroundDone;
+
+  const pinnedChats = Array.isArray(rec.pinnedChats)
+    ? rec.pinnedChats
+        .filter((p): p is { characterId: string; fileName: string } => {
+          return (
+            Boolean(p) &&
+            typeof p === 'object' &&
+            typeof (p as Record<string, unknown>).characterId === 'string' &&
+            typeof (p as Record<string, unknown>).fileName === 'string'
+          );
+        })
+        .map((p) => ({
+          characterId: normalizeCharacterStem(p.characterId),
+          fileName: p.fileName,
+        }))
+    : [];
+
+  const enabledWorldBooks = Array.isArray(rec.enabledWorldBooks)
+    ? rec.enabledWorldBooks.filter((w): w is string => typeof w === 'string' && w.length > 0)
+    : [];
+
+  const connectionModels: Record<string, string> = {};
+  if (rec.connectionModels && typeof rec.connectionModels === 'object' && !Array.isArray(rec.connectionModels)) {
+    for (const [k, v] of Object.entries(rec.connectionModels as Record<string, unknown>)) {
+      if (typeof v === 'string' && v.trim()) {
+        connectionModels[k] = v.trim();
+      }
+    }
+  }
+
+  return {
+    theme,
+    fontScaleIndex,
+    notifyOnBackgroundDone,
+    pinnedChats,
+    activeConnectionId: typeof rec.activeConnectionId === 'string' ? rec.activeConnectionId : '',
+    activePresetName:
+      typeof rec.activePresetName === 'string'
+        ? rec.activePresetName
+        : DEFAULT_APP_PREFERENCES.activePresetName,
+    activePersonaId:
+      typeof rec.activePersonaId === 'string'
+        ? rec.activePersonaId
+        : DEFAULT_APP_PREFERENCES.activePersonaId,
+    enabledWorldBooks,
+    connectionModels,
+  };
+}
+
+function extractPresetSystemPrompt(raw: Record<string, unknown>): string {
+  if (typeof raw.system_prompt === 'string') {
+    return raw.system_prompt;
+  }
+  if (Array.isArray(raw.prompts)) {
+    const main = raw.prompts.find(
+      (p) => p && typeof p === 'object' && (p as Record<string, unknown>).identifier === 'main',
+    ) as Record<string, unknown> | undefined;
+    if (main && typeof main.content === 'string') {
+      return main.content;
+    }
+  }
+  return '';
+}
+
+function buildPresetFromRaw(
+  name: string,
+  raw: Record<string, unknown>,
+  activePresetName: string,
+): DialoguePreset {
+  return {
+    name,
+    systemPrompt: extractPresetSystemPrompt(raw),
+    temperature:
+      typeof raw.temperature === 'number' && Number.isFinite(raw.temperature)
+        ? raw.temperature
+        : 0.85,
+    maxTokens:
+      typeof raw.openai_max_tokens === 'number' && Number.isFinite(raw.openai_max_tokens)
+        ? raw.openai_max_tokens
+        : 1200,
+    contextTurns:
+      typeof raw.openai_max_context === 'number' && Number.isFinite(raw.openai_max_context)
+        ? Math.min(60, Math.max(4, Math.round(raw.openai_max_context / 256)))
+        : 24,
+    isDefault: name === activePresetName,
+    rawJson: raw,
+  };
+}
+
+function extractPersonaDescription(raw: unknown): string {
+  if (typeof raw === 'string') return raw;
+  if (raw && typeof raw === 'object') {
+    const desc = (raw as Record<string, unknown>).description;
+    if (typeof desc === 'string') return desc;
+  }
+  return '';
+}
+
+export function extractWorldBookNames(raw: unknown): string[] {
+  try {
+    const decoded = decodeUtf8(raw);
+    const parsed = JSON.parse(decoded);
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set<string>();
+    const names: string[] = [];
+    for (const item of parsed) {
+      let name = '';
+      if (typeof item === 'string') {
+        name = item.trim();
+      } else if (item && typeof item === 'object') {
+        const rec = item as Record<string, unknown>;
+        if (typeof rec.file_id === 'string' && rec.file_id.trim()) {
+          name = rec.file_id.trim();
+        } else if (typeof rec.name === 'string' && rec.name.trim()) {
+          name = rec.name.trim();
+        }
+      }
+      if (name && !seen.has(name)) {
+        seen.add(name);
+        names.push(name);
+      }
+    }
+    return names;
+  } catch {
+    return [];
+  }
+}
+
+async function loadSettingsEnvelope(): Promise<{
+  envelope: SillyTavernSettingsEnvelope;
+  userSettings: Record<string, unknown>;
+}> {
+  const raw = await invoke<unknown>('get_sillytavern_settings').catch(() => null);
+  if (!raw) {
+    return { envelope: {}, userSettings: {} };
+  }
+  try {
+    const envelope = JSON.parse(decodeUtf8(raw)) as SillyTavernSettingsEnvelope;
+    const userSettings = parseJsonRecord(envelope.settings);
+    return { envelope, userSettings };
+  } catch {
+    return { envelope: {}, userSettings: {} };
+  }
+}
+
+async function saveSecretForSource(
+  source: ProviderSourceId,
+  apiKeyPlain: string,
+  label: string,
+): Promise<{ secretId: string; secretKey: string }> {
+  const secretKey = PROVIDER_SECRET_KEYS[source];
+  const raw = await invoke<unknown>('write_secret', {
+    dto: {
+      key: secretKey,
+      value: apiKeyPlain.trim(),
+      label: label.trim() || source,
+    },
+  });
+  let secretId = '';
+  if (typeof raw === 'string') {
+    secretId = raw.trim();
+  } else if (raw && typeof raw === 'object' && typeof (raw as Record<string, unknown>).id === 'string') {
+    secretId = ((raw as Record<string, unknown>).id as string).trim();
+  }
+  if (!secretId) {
+    throw new Error('保存通行密钥失败，请重试');
+  }
+  return { secretId, secretKey };
 }
 
 const activeStreams = new Map<string, AbortController>();
+
+async function deliverBytesViaShareSheet(
+  kind: string,
+  preferredExtension: string,
+  fileName: string,
+  bytes: Uint8Array,
+): Promise<boolean> {
+  const staged = await invoke<{ file_path: string; chunk_size?: number }>('stage_file_begin', {
+    dto: {
+      kind,
+      preferred_extension: preferredExtension,
+      size: bytes.byteLength,
+    },
+  });
+  const chunkSize =
+    typeof staged.chunk_size === 'number' && staged.chunk_size >= 1024
+      ? Math.min(CHUNK_SIZE, staged.chunk_size)
+      : CHUNK_SIZE;
+  try {
+    let offset = 0;
+    while (offset < bytes.byteLength) {
+      const slice = bytes.slice(offset, offset + chunkSize);
+      await window.__TAURI__!.core!.invoke('stage_file_chunk', slice, {
+        headers: {
+          'file-path': encodeURIComponent(staged.file_path),
+          'offset': String(offset),
+        },
+      });
+      offset += slice.byteLength;
+    }
+    await invoke('stage_file_finish', {
+      filePath: staged.file_path,
+      expectedSize: bytes.byteLength,
+    });
+    const delivery = await invoke<{ delivered?: boolean } | null>('deliver_staged_file', {
+      path: staged.file_path,
+      fileName,
+    });
+    return Boolean(delivery?.delivered);
+  } finally {
+    await invoke('stage_file_discard', { filePath: staged.file_path }).catch(() => {});
+  }
+}
 
 export const hostBridge = {
   async loadInitialData() {
@@ -245,59 +606,62 @@ export const hostBridge = {
 
     await invoke('wait_for_backend_ready');
 
-    const [bootstrap, version, stSettingsRaw, presetsList, worldNamesRaw, connListRes, personasRaw] =
-      await Promise.all([
-        invoke<{
-          ios_policy?: {
-            capabilities?: {
-              llm?: {
-                endpoint_overrides?: boolean;
-              };
-              content?: {
-                external_import?: boolean;
-              };
-            };
+    const [
+      bootstrap,
+      fullCharactersRaw,
+      versionRaw,
+      settingsResult,
+      presetsList,
+      worldNamesRaw,
+      connListRes,
+      personasRaw,
+    ] = await Promise.all([
+      invoke<{
+        ios_policy?: {
+          capabilities?: {
+            llm?: { endpoint_overrides?: boolean };
+            content?: { external_import?: boolean };
           };
-          available_chat_completion_sources?: string[];
-          characters?: RawCharacterDto[];
-        }>('get_bootstrap_metadata'),
-        invoke<string>('get_client_version').catch(() => '1.0.0'),
-        invoke<Record<string, unknown>>('get_sillytavern_settings').catch(
-          (): Record<string, unknown> => ({}),
-        ),
-        invoke<string[]>('list_presets', { apiId: 'openai' }).catch((): string[] => []),
-        invoke<unknown>('list_world_info').catch((): unknown => []),
-        invoke<{
-          connections: Array<{
-            id: string;
-            name: string;
-            source?: string;
-            model?: string;
-          }>;
-        }>('list_llm_connections').catch(() => ({ connections: [] })),
-        invoke<{
-          personas?: Record<string, string>;
-          persona_descriptions?: Record<string, { description?: string }>;
-          default_persona?: string;
-        }>('get_personas').catch(() => ({
-          personas: undefined,
-          persona_descriptions: undefined,
-          default_persona: undefined,
-        })),
-      ]);
+        };
+        available_chat_completion_sources?: string[];
+        characters?: RawCharacterDto[];
+      }>('get_bootstrap_metadata'),
+      invoke<RawCharacterDto[]>('get_all_characters', { shallow: false }).catch(() => null),
+      invoke<unknown>('get_client_version').catch(() => '1.0.2'),
+      loadSettingsEnvelope(),
+      invoke<string[]>('list_presets', { apiId: 'openai' }).catch((): string[] => []),
+      invoke<unknown>('list_world_info').catch((): unknown => []),
+      invoke<{
+        connections: Array<{
+          id: string;
+          displayName?: string;
+          name?: string;
+          chatCompletionSource?: string;
+          source?: string;
+          customApiFormat?: string;
+        }>;
+      }>('list_llm_connections').catch(() => ({ connections: [] })),
+      invoke<
+        Record<
+          string,
+          {
+            name?: string | null;
+            description?: string | { description?: string } | null;
+          }
+        >
+      >('get_personas').catch(() => ({})),
+    ]);
 
-    const rawPrefs = (stSettingsRaw?.[PREFS_SETTINGS_KEY] ?? {}) as Partial<AppPreferences>;
-    const preferences: AppPreferences = {
-      ...DEFAULT_APP_PREFERENCES,
-      ...rawPrefs,
-      pinnedChats: Array.isArray(rawPrefs.pinnedChats) ? rawPrefs.pinnedChats : [],
-      enabledWorldBooks: Array.isArray(rawPrefs.enabledWorldBooks) ? rawPrefs.enabledWorldBooks : [],
-    };
+    const version = extractClientVersion(versionRaw);
+    const { envelope, userSettings } = settingsResult;
+    const preferences = sanitizePreferences(userSettings[PREFS_SETTINGS_KEY]);
 
-    const characters = (bootstrap.characters ?? []).map(mapCharacterDto);
+    const characterDtos =
+      Array.isArray(fullCharactersRaw) ? fullCharactersRaw : (bootstrap.characters ?? []);
+    const characters = characterDtos.map(mapCharacterDto);
 
     const pinnedDtos = preferences.pinnedChats.map((p) => ({
-      character_name: p.characterId,
+      character_name: normalizeCharacterStem(p.characterId),
       file_name: p.fileName,
     }));
 
@@ -316,34 +680,65 @@ export const hostBridge = {
       pinned: pinnedDtos,
     }).catch(() => []);
 
-    const pinnedSet = new Set(preferences.pinnedChats.map((p) => `${p.characterId}::${p.fileName}`));
+    const pinnedSet = new Set(
+      preferences.pinnedChats.map((p) => `${normalizeCharacterStem(p.characterId)}::${p.fileName}`),
+    );
     const charById = new Map(characters.map((c) => [c.id, c]));
 
     const summaries: ChatSummary[] = recentRaw.map((r) => {
-      const char = charById.get(r.character_name);
+      const charId = normalizeCharacterStem(r.character_name);
+      const char = charById.get(charId);
       return {
-        characterId: r.character_name,
-        characterName: char?.name ?? r.character_name.replace(/\.png$/i, ''),
+        characterId: charId,
+        characterName: char?.name ?? charId,
         avatarUrl: char?.avatarUrl ?? '',
         fileName: r.file_name,
         preview: r.preview || '',
         lastTimestamp: r.date || 0,
         messageCount: r.message_count || 0,
-        pinned: pinnedSet.has(`${r.character_name}::${r.file_name}`),
+        pinned: pinnedSet.has(`${charId}::${r.file_name}`),
       };
     });
 
-    // Personas
-    const personaMap = personasRaw.personas ?? {};
-    const descMap = personasRaw.persona_descriptions ?? {};
-    const defaultId = personasRaw.default_persona || preferences.activePersonaId;
-    const personas: PersonaItem[] = Object.entries(personaMap).map(([avatar, name]) => ({
-      id: avatar,
-      name: name || '我',
-      description: descMap[avatar]?.description ?? '',
-      avatarUrl: avatar ? `/User Avatars/${encodeURIComponent(avatar)}` : '',
-      isDefault: avatar === defaultId,
-    }));
+    // Personas: merge avatar-backed cards (get_personas) + text-only personas in userSettings
+    const powerUser = parseJsonRecord(userSettings.power_user);
+    const defaultPersonaId =
+      preferences.activePersonaId ||
+      (typeof powerUser.default_persona === 'string' ? powerUser.default_persona : '');
+
+    const personaMap = new Map<string, PersonaItem>();
+    for (const [avatar, entry] of Object.entries(personasRaw ?? {})) {
+      const name = (entry?.name ?? '').trim();
+      const description = extractPersonaDescription(entry?.description);
+      if (!name && !description) continue;
+      personaMap.set(avatar, {
+        id: avatar,
+        name: name || avatar.replace(/\.png$/i, ''),
+        description,
+        avatarUrl: avatar ? `/User Avatars/${encodeURIComponent(avatar)}` : '',
+        isDefault: avatar === defaultPersonaId,
+      });
+    }
+
+    const customPersonas = Array.isArray(userSettings[CUSTOM_PERSONAS_SETTINGS_KEY])
+      ? (userSettings[CUSTOM_PERSONAS_SETTINGS_KEY] as Array<Record<string, unknown>>)
+      : [];
+    for (const item of customPersonas) {
+      if (!item || typeof item !== 'object') continue;
+      const id = typeof item.id === 'string' ? item.id.trim() : '';
+      const name = typeof item.name === 'string' ? item.name.trim() : '';
+      if (!id || !name) continue;
+      const existing = personaMap.get(id);
+      personaMap.set(id, {
+        id,
+        name,
+        description: typeof item.description === 'string' ? item.description : (existing?.description ?? ''),
+        avatarUrl: existing?.avatarUrl ?? '',
+        isDefault: id === defaultPersonaId,
+      });
+    }
+
+    const personas = [...personaMap.values()];
     if (personas.length === 0) {
       personas.push({
         id: 'default',
@@ -352,18 +747,12 @@ export const hostBridge = {
         avatarUrl: '',
         isDefault: true,
       });
+    } else if (!personas.some((p) => p.isDefault)) {
+      personas[0].isDefault = true;
     }
 
     // World books
-    let worldBookNames: string[] = [];
-    try {
-      const decoded = decodeUtf8(worldNamesRaw);
-      const parsed = JSON.parse(decoded);
-      if (Array.isArray(parsed)) worldBookNames = parsed.map(String);
-    } catch {
-      worldBookNames = [];
-    }
-
+    const worldBookNames = extractWorldBookNames(worldNamesRaw);
     const enabledWbSet = new Set(preferences.enabledWorldBooks);
     const worldBooks: WorldBook[] = await Promise.all(
       worldBookNames.map(async (name) => {
@@ -372,9 +761,23 @@ export const hostBridge = {
       }),
     );
 
-    // Presets
+    // Presets: prefer saved openai_settings/openai_setting_names from envelope, then fallback to restore_preset
+    const envelopePresetMap = new Map<string, Record<string, unknown>>();
+    const envNames = Array.isArray(envelope.openai_setting_names) ? envelope.openai_setting_names : [];
+    const envConfigs = Array.isArray(envelope.openai_settings) ? envelope.openai_settings : [];
+    for (let i = 0; i < envNames.length; i++) {
+      const name = typeof envNames[i] === 'string' ? (envNames[i] as string).trim() : '';
+      if (!name) continue;
+      envelopePresetMap.set(name, parseJsonRecord(envConfigs[i]));
+    }
+
+    const presetNames = [...new Set([...envelopePresetMap.keys(), ...presetsList])];
     const presets: DialoguePreset[] = await Promise.all(
-      presetsList.map(async (name) => {
+      presetNames.map(async (name) => {
+        const fromEnvelope = envelopePresetMap.get(name);
+        if (fromEnvelope) {
+          return buildPresetFromRaw(name, fromEnvelope, preferences.activePresetName);
+        }
         const restored = await invoke<{ isDefault: boolean; preset?: Record<string, unknown> }>(
           'restore_preset',
           { dto: { name, apiId: 'openai' } },
@@ -382,21 +785,7 @@ export const hostBridge = {
           isDefault: false,
           preset: {},
         }));
-        const raw: Record<string, unknown> = restored.preset ?? {};
-        return {
-          name,
-          systemPrompt:
-            typeof raw.system_prompt === 'string'
-              ? raw.system_prompt
-              : typeof raw.wi_format === 'string'
-                ? ''
-                : '',
-          temperature: typeof raw.temperature === 'number' ? raw.temperature : 0.85,
-          maxTokens: typeof raw.openai_max_tokens === 'number' ? raw.openai_max_tokens : 1200,
-          contextTurns: typeof raw.openai_max_context === 'number' ? Math.min(60, Math.max(4, Math.round(raw.openai_max_context / 256))) : 24,
-          isDefault: name === preferences.activePresetName,
-          rawJson: raw,
-        };
+        return buildPresetFromRaw(name, restored.preset ?? {}, preferences.activePresetName);
       }),
     );
 
@@ -409,6 +798,8 @@ export const hostBridge = {
         contextTurns: 24,
         isDefault: true,
       });
+    } else if (!presets.some((p) => p.isDefault)) {
+      presets[0].isDefault = true;
     }
 
     // Connections
@@ -417,24 +808,41 @@ export const hostBridge = {
         const loaded = await invoke<{
           connection?: {
             id: string;
-            name: string;
-            source?: string;
-            model?: string;
-            custom_url?: string;
-            secret_id?: string;
+            displayName?: string;
+            provider?: {
+              chatCompletionSource?: string;
+              customApiFormat?: string;
+            };
+            endpoint?: {
+              baseUrl?: string;
+            };
+            auth?: {
+              secretRef?: {
+                key?: string;
+                id?: string;
+                labelSnapshot?: string;
+              };
+            };
           } | null;
         }>('load_llm_connection', { dto: { connectionId: summary.id } }).catch(() => ({
           connection: null,
         }));
         const c = loaded.connection;
+        const rawSource =
+          c?.provider?.chatCompletionSource || summary.chatCompletionSource || summary.source || 'openai';
+        const source = rawSource as ProviderSourceId;
+        const secretId = c?.auth?.secretRef?.id;
+        const secretKey = c?.auth?.secretRef?.key;
+        const model = preferences.connectionModels[summary.id] || defaultModelForSource(source);
         return {
           id: summary.id,
-          name: c?.name ?? summary.name,
-          source: ((c?.source || summary.source || 'openai') as ProviderSourceId),
-          model: c?.model ?? summary.model ?? 'gpt-4o-mini',
-          customUrl: c?.custom_url,
-          secretId: c?.secret_id,
-          apiKeyHint: c?.secret_id ? '已安全保存密钥' : undefined,
+          name: c?.displayName ?? summary.displayName ?? summary.name ?? summary.id,
+          source,
+          model,
+          customUrl: c?.endpoint?.baseUrl ?? undefined,
+          secretId: secretId ?? undefined,
+          secretKey: secretKey ?? undefined,
+          apiKeyHint: secretId ? '已安全保存密钥' : undefined,
           isActive: summary.id === preferences.activeConnectionId,
         };
       }),
@@ -463,51 +871,53 @@ export const hostBridge = {
     if (!isTauriRuntime()) {
       return previewBridge.savePreferences(preferences);
     }
-    const existing = await invoke<Record<string, unknown>>('get_sillytavern_settings').catch(
-      (): Record<string, unknown> => ({}),
-    );
-    const merged = { ...existing, [PREFS_SETTINGS_KEY]: preferences };
+    const { userSettings } = await loadSettingsEnvelope();
+    const merged = { ...userSettings, [PREFS_SETTINGS_KEY]: preferences };
     await commitBytes(
       'begin_settings_commit',
       'append_settings_commit_chunk',
       'finish_settings_commit',
       'abort_settings_commit',
-      {},
+      { expectedRevision: null },
       encodeUtf8(JSON.stringify(merged, null, 2)),
     );
   },
 
   async getChat(characterId: string, fileName: string): Promise<ChatSession> {
     if (!isTauriRuntime()) return previewBridge.getChat(characterId, fileName);
+    const stem = normalizeCharacterStem(characterId);
     const dto = await invoke<RawChatDto>('get_chat', {
-      characterName: characterId,
+      characterName: stem,
       fileName,
     });
-    return mapChatDto(characterId, dto);
+    return mapChatDto(stem, dto);
   },
 
   async getCharacterChats(characterId: string): Promise<ChatSession[]> {
     if (!isTauriRuntime()) return previewBridge.getCharacterChats(characterId);
+    const stem = normalizeCharacterStem(characterId);
     const list = await invoke<RawChatDto[]>('get_character_chats', {
-      characterName: characterId,
+      characterName: stem,
     });
-    return list.map((d) => mapChatDto(characterId, d));
+    return list.map((d) => mapChatDto(stem, d));
   },
 
   async createChat(character: CharacterCard, userName: string, greeting?: string): Promise<ChatSession> {
     if (!isTauriRuntime()) return previewBridge.createChat(character, userName, greeting);
+    const stem = normalizeCharacterStem(character.id);
     const dto = await invoke<RawChatDto>('create_chat', {
       dto: {
-        character_name: character.id,
+        character_name: stem,
         user_name: userName,
         first_message: greeting ?? character.firstMessage,
       },
     });
-    return mapChatDto(character.id, dto);
+    return mapChatDto(stem, dto);
   },
 
   async saveChat(session: ChatSession): Promise<void> {
     if (!isTauriRuntime()) return previewBridge.saveChat(session);
+    const stem = normalizeCharacterStem(session.characterId);
     const jsonl = serializeChatToJsonl(session);
     await commitBytes(
       'begin_chat_commit',
@@ -517,40 +927,70 @@ export const hostBridge = {
       {
         target: {
           kind: 'character',
-          character: session.characterId,
-          chat: session.fileName,
+          characterId: stem,
+          fileName: session.fileName,
         },
         operation: { kind: 'payload', force: true, coldSourceId: null },
       },
       encodeUtf8(jsonl),
-      { commitReason: 'user' },
+      { commitReason: 'mutation' },
     );
   },
 
   async deleteChat(characterId: string, fileName: string): Promise<void> {
     if (!isTauriRuntime()) return previewBridge.deleteChat(characterId, fileName);
-    await invoke('delete_chat', { characterName: characterId, fileName });
+    await invoke('delete_chat', {
+      characterName: normalizeCharacterStem(characterId),
+      fileName,
+    });
   },
 
   async saveCharacter(card: CharacterCard): Promise<CharacterCard> {
     if (!isTauriRuntime()) return previewBridge.saveCharacter(card);
+
+    const existingCard = card.rawCardJson ? parseJsonRecord(card.rawCardJson) : {};
+    const existingData = parseJsonRecord(existingCard.data);
+    const existingTopExt = parseJsonRecord(existingCard.extensions);
+    const existingDataExt = parseJsonRecord(existingData.extensions);
+
     const cardPayload = JSON.stringify({
+      ...existingCard,
+      spec: typeof existingCard.spec === 'string' ? existingCard.spec : 'chara_card_v2',
+      spec_version: typeof existingCard.spec_version === 'string' ? existingCard.spec_version : '2.0',
       name: card.name,
       description: card.description,
       personality: card.personality,
       scenario: card.scenario,
       first_mes: card.firstMessage,
-      alternate_greetings: card.alternateGreetings,
-      system_prompt: card.systemPrompt,
       creator_notes: card.tagline,
       fav: card.fav,
       extensions: {
+        ...existingTopExt,
+        fav: card.fav,
         world: card.linkedWorldBook,
       },
+      data: {
+        ...existingData,
+        name: card.name,
+        description: card.description,
+        personality: card.personality,
+        scenario: card.scenario,
+        first_mes: card.firstMessage,
+        alternate_greetings: card.alternateGreetings,
+        system_prompt: card.systemPrompt,
+        creator_notes: card.tagline,
+        extensions: {
+          ...existingDataExt,
+          fav: card.fav,
+          world: card.linkedWorldBook,
+        },
+      },
     });
+
     if (card.id) {
+      const stem = normalizeCharacterStem(card.id);
       const updated = await invoke<RawCharacterDto>('update_character_card_data', {
-        name: card.id,
+        name: stem,
         dto: {
           card_json: cardPayload,
           avatar_path: null,
@@ -560,6 +1000,7 @@ export const hostBridge = {
       });
       return mapCharacterDto(updated);
     }
+
     const created = await invoke<RawCharacterDto>('create_character', {
       dto: {
         card_json: cardPayload,
@@ -572,34 +1013,59 @@ export const hostBridge = {
 
   async importCharacterFromPicker(): Promise<CharacterCard | null> {
     if (!isTauriRuntime()) return null;
-    const picked = await invoke<{ cancelled: boolean; files?: Array<{ stagedPath: string; name: string }> }>(
+    const picked = await invoke<Array<{ path: string; name: string }> | null>(
       'pick_import_files',
-      { kind: 'character', multiple: false },
+      { kind: 'character-card', multiple: false },
     );
-    if (picked.cancelled || !picked.files?.length) return null;
-    const file = picked.files[0];
-    const ext = file.name.split('.').pop()?.toLowerCase() ?? 'png';
+    if (!picked || picked.length === 0) return null;
+    const file = picked[0];
     const res = await invoke<{ character: RawCharacterDto }>('import_character', {
       dto: {
-        file_path: file.stagedPath,
-        file_type: ext,
-        preserved_file_name: file.name,
+        file_path: file.path,
+        preserve_file_name: file.name,
       },
     });
     return mapCharacterDto(res.character);
   },
 
-  async exportCharacter(characterId: string): Promise<void> {
-    if (!isTauriRuntime()) return;
-    await invoke('export_character_content', {
-      dto: { avatar: characterId, format: 'png' },
+  async exportCharacter(characterId: string): Promise<boolean> {
+    if (!isTauriRuntime()) return false;
+    const stem = normalizeCharacterStem(characterId);
+    const rawBytes = await invoke<unknown>('export_character_content', {
+      dto: { name: stem, format: 'png' },
     });
+    const bytes = decodeUtf8Bytes(rawBytes);
+    return deliverBytesViaShareSheet('character-export', 'png', `${stem}.png`, bytes);
+  },
+
+  async exportChat(session: ChatSession, fileName: string): Promise<boolean> {
+    const content = serializeChatToJsonl(session);
+    const cleanedName = fileName.replace(/[/\\]+/g, '-').trim() || `${session.characterId}.jsonl`;
+    const safeName = cleanedName.toLowerCase().endsWith('.jsonl')
+      ? cleanedName
+      : `${cleanedName}.jsonl`;
+
+    if (!isTauriRuntime()) {
+      const blob = new Blob([content], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = safeName;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      return true;
+    }
+
+    return deliverBytesViaShareSheet('chat-export', 'jsonl', safeName, encodeUtf8(content));
   },
 
   async deleteCharacter(characterId: string): Promise<void> {
     if (!isTauriRuntime()) return previewBridge.deleteCharacter(characterId);
     await invoke('delete_character', {
-      dto: { avatar_url: characterId, delete_chats: true },
+      dto: {
+        name: normalizeCharacterStem(characterId),
+        delete_chats: true,
+      },
     });
   },
 
@@ -610,8 +1076,8 @@ export const hostBridge = {
       'append_world_info_commit_chunk',
       'finish_world_info_commit',
       'abort_world_info_commit',
-      { name: book.name },
-      encodeUtf8(serializeWorldBook(book)),
+      {},
+      encodeUtf8(serializeWorldBookPayload(book)),
     );
   },
 
@@ -645,22 +1111,42 @@ export const hostBridge = {
 
   async savePersonas(personas: PersonaItem[]): Promise<void> {
     if (!isTauriRuntime()) return previewBridge.savePersonas(personas);
-    const existing = await invoke<Record<string, unknown>>('get_sillytavern_settings').catch(
-      (): Record<string, unknown> => ({}),
-    );
-    const powerUser = ((existing.power_user as Record<string, unknown>) ?? {});
+
+    const [existingAvatarsMap, { userSettings }] = await Promise.all([
+      invoke<Record<string, unknown>>('get_personas').catch(() => ({})),
+      loadSettingsEnvelope(),
+    ]);
+    const existingAvatarIds = new Set(Object.keys(existingAvatarsMap ?? {}));
+    const currentIds = new Set(personas.map((p) => p.id));
+
+    for (const oldAvatarId of existingAvatarIds) {
+      if (!currentIds.has(oldAvatarId)) {
+        await invoke('delete_avatar', { avatar: oldAvatarId }).catch(() => {});
+      }
+    }
+
+    const powerUser = parseJsonRecord(userSettings.power_user);
     const personasMap: Record<string, string> = {};
     const descriptionsMap: Record<string, { description: string }> = {};
     let defaultPersona = personas[0]?.id ?? 'default';
 
     for (const p of personas) {
-      personasMap[p.id] = p.name;
-      descriptionsMap[p.id] = { description: p.description };
       if (p.isDefault) defaultPersona = p.id;
+      if (existingAvatarIds.has(p.id)) {
+        personasMap[p.id] = p.name;
+        descriptionsMap[p.id] = { description: p.description };
+      }
     }
 
+    const storedPersonas = personas.map((p) => ({
+      id: p.id,
+      name: p.name,
+      description: p.description,
+    }));
+
     const updated = {
-      ...existing,
+      ...userSettings,
+      [CUSTOM_PERSONAS_SETTINGS_KEY]: storedPersonas,
       power_user: {
         ...powerUser,
         personas: personasMap,
@@ -668,12 +1154,13 @@ export const hostBridge = {
         default_persona: defaultPersona,
       },
     };
+
     await commitBytes(
       'begin_settings_commit',
       'append_settings_commit_chunk',
       'finish_settings_commit',
       'abort_settings_commit',
-      {},
+      { expectedRevision: null },
       encodeUtf8(JSON.stringify(updated, null, 2)),
     );
   },
@@ -683,28 +1170,68 @@ export const hostBridge = {
       await previewBridge.saveConnection(conn);
       return conn;
     }
-    let secretId = conn.secretId;
-    if (apiKeyPlain && apiKeyPlain.trim()) {
-      const secretKey = `api_key_${conn.source}`;
-      const res = await invoke<{ id?: string }>('write_secret', {
-        dto: { key: secretKey, value: apiKeyPlain.trim(), label: conn.name },
-      }).catch(() => ({ id: undefined }));
-      if (res?.id) secretId = res.id;
+
+    const trimmedCustomUrl = conn.customUrl?.trim() ?? '';
+    if (conn.source === 'custom' && !trimmedCustomUrl) {
+      throw new Error('请填写兼容接入地址');
     }
+
+    const connectionId = normalizeConnectionId(conn.id);
+    const expectedSecretKey = PROVIDER_SECRET_KEYS[conn.source];
+    let secretId =
+      !conn.secretKey || conn.secretKey === expectedSecretKey ? conn.secretId : undefined;
+    let secretKey = secretId ? expectedSecretKey : undefined;
+
+    if (apiKeyPlain && apiKeyPlain.trim()) {
+      const savedSecret = await saveSecretForSource(
+        conn.source,
+        apiKeyPlain,
+        conn.name || connectionId,
+      );
+      secretId = savedSecret.secretId;
+      secretKey = savedSecret.secretKey;
+    }
+
+    const displayName = conn.name.trim() || `${conn.source} · ${conn.model}`;
+    const definition = {
+      schemaVersion: 1,
+      kind: 'tauritavern.llmConnection',
+      id: connectionId,
+      displayName,
+      provider:
+        conn.source === 'custom'
+          ? { chatCompletionSource: 'custom', customApiFormat: 'openai_compat' }
+          : { chatCompletionSource: conn.source },
+      endpoint: conn.source === 'custom' ? { baseUrl: trimmedCustomUrl } : {},
+      auth: secretId
+        ? {
+            secretRef: {
+              key: expectedSecretKey,
+              id: secretId,
+              labelSnapshot: displayName,
+            },
+          }
+        : {},
+      routing: {},
+      adapterHints: {},
+      capabilities: {},
+    };
 
     await invoke('save_llm_connection', {
       dto: {
-        connection: {
-          id: conn.id,
-          name: conn.name,
-          source: conn.source,
-          model: conn.model,
-          custom_url: conn.customUrl || null,
-          secret_id: secretId || null,
-        },
+        connection: definition,
       },
     });
-    return { ...conn, secretId, apiKeyHint: secretId ? '已安全保存密钥' : conn.apiKeyHint };
+
+    return {
+      ...conn,
+      id: connectionId,
+      name: displayName,
+      customUrl: conn.source === 'custom' ? trimmedCustomUrl : undefined,
+      secretId,
+      secretKey,
+      apiKeyHint: secretId ? '已安全保存密钥' : undefined,
+    };
   },
 
   async deleteConnection(id: string): Promise<void> {
@@ -712,17 +1239,44 @@ export const hostBridge = {
     await invoke('delete_llm_connection', { dto: { connectionId: id } });
   },
 
-  async testConnection(conn: ModelConnectionProfile): Promise<void> {
-    if (!isTauriRuntime()) return;
+  async testConnection(
+    conn: ModelConnectionProfile,
+    apiKeyPlain?: string,
+  ): Promise<{ secretId?: string; secretKey?: string }> {
+    if (!isTauriRuntime()) return {};
+
+    const trimmedCustomUrl = conn.customUrl?.trim() ?? '';
+    if (conn.source === 'custom' && !trimmedCustomUrl) {
+      throw new Error('请填写兼容接入地址');
+    }
+
+    const expectedSecretKey = PROVIDER_SECRET_KEYS[conn.source];
+    let secretId =
+      !conn.secretKey || conn.secretKey === expectedSecretKey ? conn.secretId : undefined;
+    let secretKey = secretId ? expectedSecretKey : undefined;
+
+    if (apiKeyPlain && apiKeyPlain.trim()) {
+      const savedSecret = await saveSecretForSource(
+        conn.source,
+        apiKeyPlain,
+        conn.name || conn.id,
+      );
+      secretId = savedSecret.secretId;
+      secretKey = savedSecret.secretKey;
+    }
+
     await invoke('get_chat_completions_status', {
       dto: {
         chat_completion_source: conn.source,
-        custom_url: conn.customUrl ?? '',
-        secret_id: conn.secretId ?? null,
+        custom_api_format: conn.source === 'custom' ? 'openai_compat' : '',
+        custom_url: conn.source === 'custom' ? trimmedCustomUrl : '',
+        secret_id: secretId ?? null,
         bypass_status_check: false,
       },
       locale: 'zh-CN',
     });
+
+    return { secretId, secretKey };
   },
 
   async streamReply(params: {
@@ -733,7 +1287,7 @@ export const hostBridge = {
     messages: ChatMessage[];
     connection?: ModelConnectionProfile;
     onDelta: (fullText: string) => void;
-  }): Promise<{ streamId: string; fullText: string }> {
+  }): Promise<{ streamId: string; fullText: string; cancelled?: boolean }> {
     const streamId = `gen-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const controller = new AbortController();
     activeStreams.set(streamId, controller);
@@ -745,7 +1299,7 @@ export const hostBridge = {
           params.onDelta,
           controller.signal,
         );
-        return { streamId, fullText: text };
+        return { streamId, fullText: text, cancelled: controller.signal.aborted };
       }
 
       const conn = params.connection;
@@ -765,8 +1319,9 @@ export const hostBridge = {
         streamId,
         dto: {
           chat_completion_source: conn.source,
+          custom_api_format: conn.source === 'custom' ? 'openai_compat' : '',
           model: conn.model,
-          custom_url: conn.customUrl ?? '',
+          custom_url: conn.source === 'custom' ? (conn.customUrl ?? '') : '',
           secret_id: conn.secretId ?? null,
           messages: wireMessages,
           temperature: params.preset.temperature,
@@ -778,6 +1333,7 @@ export const hostBridge = {
 
       let afterSeq = 0;
       let fullText = '';
+      let cancelled = false;
 
       while (!controller.signal.aborted) {
         const res = await invoke<{
@@ -803,14 +1359,22 @@ export const hostBridge = {
           }
         }
 
-        if (res.status === 'done' || res.status === 'cancelled') break;
+        if (res.status === 'cancelled') {
+          cancelled = true;
+          break;
+        }
+        if (res.status === 'done') break;
         if (res.status === 'error') throw new Error('生成过程意外中断');
 
         await new Promise((r) => setTimeout(r, 45));
       }
 
+      if (controller.signal.aborted) {
+        cancelled = true;
+      }
+
       await invoke('close_generation_stream', { streamId }).catch(() => {});
-      return { streamId, fullText };
+      return { streamId, fullText, cancelled };
     } finally {
       activeStreams.delete(streamId);
     }
@@ -830,6 +1394,45 @@ export const hostBridge = {
         await invoke('cancel_generation', { requestId: id }).catch(() => {});
       }
     }
+  },
+
+  async requestNotificationPermission(): Promise<void> {
+    if (!isTauriRuntime()) return;
+    await invoke('request_notification_permission').catch(() => {});
+  },
+
+  async ensureNotificationPermissionIfNeeded(): Promise<void> {
+    if (!isTauriRuntime()) return;
+    const state = await invoke<string>('get_notification_permission_state').catch(() => null);
+    if (state === 'prompt') {
+      await invoke('request_notification_permission').catch(() => {});
+    }
+  },
+
+  async openExternalUrl(url: string): Promise<void> {
+    if (!isTauriRuntime()) {
+      window.open(url, '_blank', 'noopener');
+      return;
+    }
+    await invoke('plugin:opener|open_url', { url });
+  },
+
+  async copyText(text: string): Promise<void> {
+    if (isTauriRuntime()) {
+      await invoke('plugin:clipboard-manager|write_text', { text });
+      return;
+    }
+    if (!navigator.clipboard?.writeText) {
+      throw new Error('当前环境不支持写入剪贴板');
+    }
+    await navigator.clipboard.writeText(text);
+  },
+
+  async showSystemNotification(title: string, body: string): Promise<void> {
+    if (!isTauriRuntime()) return;
+    await invoke('show_system_notification', {
+      dto: { title, body },
+    }).catch(() => {});
   },
 
   async importFullBackup(): Promise<boolean> {
@@ -875,9 +1478,9 @@ export const hostBridge = {
     if (!isTauriRuntime()) {
       return {
         hasUpdate: false,
-        currentVersion: '1.0.0',
-        latestVersion: '1.0.0',
-        releaseName: '苹果酒馆 v1.0.0',
+        currentVersion: '1.0.2',
+        latestVersion: '1.0.2',
+        releaseName: '苹果酒馆 v1.0.2',
         releaseNotes: '当前为预览模式，正式包内会直接连接发布仓库拉取最新苹果安装包。',
         htmlUrl: 'https://github.com/shu2223/AppleTavern/releases/latest',
       };

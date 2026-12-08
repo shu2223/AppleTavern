@@ -24,17 +24,24 @@ export function formatTimeShort(timestampOrStr: number | string): string {
 }
 
 export function serializeChatToJsonl(session: ChatSession): string {
+  const chatMetadata: Record<string, unknown> = {
+    ...session.rawMetadata,
+    persona_name: session.personaName ?? '',
+    preset_name: session.presetName ?? '',
+    wallpaper_url: session.wallpaperUrl ?? '',
+  };
+  delete chatMetadata.world_books;
+  delete chatMetadata.world_books_override;
+  if (session.worldBooks !== undefined) {
+    chatMetadata.world_books = session.worldBooks;
+    chatMetadata.world_books_override = true;
+  }
+
   const header = {
     user_name: session.userName,
     character_name: session.characterName,
     create_date: session.createDate || new Date().toISOString(),
-    chat_metadata: {
-      ...session.rawMetadata,
-      persona_name: session.personaName ?? '',
-      world_books: session.worldBooks,
-      preset_name: session.presetName ?? '',
-      wallpaper_url: session.wallpaperUrl ?? '',
-    },
+    chat_metadata: chatMetadata,
   };
 
   const lines: string[] = [JSON.stringify(header)];

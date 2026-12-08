@@ -1,12 +1,26 @@
-import { useState } from 'react';
-import { Avatar, DetentSheet } from '../components/ApplePrimitives.tsx';
+import { useEffect, useState } from 'react';
+import { formatHostError } from '../bridge/hostBridge.ts';
+import { Avatar, DetentSheet, AlertDialog } from '../components/ApplePrimitives.tsx';
 import { CheckIcon, PlusIcon, TrashIcon } from '../components/Icons.tsx';
 import type { PersonaItem } from '../domain/types.ts';
 import { useApp } from '../state/AppContext.tsx';
 
 export function PersonasSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { personas, preferences, savePersonas, updatePreferences, showToast } = useApp();
+  const { personas, preferences, savePersonas, showToast } = useApp();
   const [editing, setEditing] = useState<PersonaItem | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<PersonaItem | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setEditing(null);
+      setPendingDelete(null);
+    }
+  }, [open]);
+
+  const activePersonaId =
+    preferences.activePersonaId ||
+    personas.find((p) => p.isDefault)?.id ||
+    personas[0]?.id;
 
   const openEditor = (p?: PersonaItem) => {
     setEditing(
@@ -32,9 +46,13 @@ export function PersonasSheet({ open, onClose }: { open: boolean; onClose: () =>
     const next = exists
       ? personas.map((p) => (p.id === clean.id ? clean : p))
       : [...personas, clean];
-    await savePersonas(next);
-    showToast('已保存个人身份');
-    setEditing(null);
+    try {
+      await savePersonas(next);
+      showToast('已保存个人身份');
+      setEditing(null);
+    } catch (err) {
+      showToast(formatHostError(err, '保存个人身份失败'), true);
+    }
   };
 
   const handleDelete = async (id: string) => {
@@ -42,15 +60,23 @@ export function PersonasSheet({ open, onClose }: { open: boolean; onClose: () =>
       showToast('至少保留一个身份', true);
       return;
     }
-    const next = personas.filter((p) => p.id !== id);
-    await savePersonas(next);
-    showToast('已删除身份');
+    const remaining = personas.filter((p) => p.id !== id);
+    const next = remaining.some((p) => p.isDefault)
+      ? remaining
+      : remaining.map((p, idx) => ({ ...p, isDefault: idx === 0 }));
+    try {
+      await savePersonas(next);
+      showToast('已删除身份');
+    } catch (err) {
+      showToast(formatHostError(err, '删除身份失败'), true);
+    }
   };
 
   return (
     <DetentSheet
       open={open}
       title={editing ? '编辑我的人设' : '我的人设'}
+      closeLabel={editing ? '返回' : '关闭'}
       onClose={() => {
         if (editing) setEditing(null);
         else onClose();
@@ -110,7 +136,7 @@ export function PersonasSheet({ open, onClose }: { open: boolean; onClose: () =>
           <div className="inset-section-title">身份卡片（点按设为默认）</div>
           <div className="inset-group">
             {personas.map((p) => {
-              const active = p.id === preferences.activePersonaId || p.isDefault;
+              const active = p.id === activePersonaId;
               return (
                 <div key={p.id} className="inset-row">
                   <button
@@ -131,11 +157,9 @@ export function PersonasSheet({ open, onClose }: { open: boolean; onClose: () =>
                         ...item,
                         isDefault: item.id === p.id,
                       }));
-                      void savePersonas(next).then(() =>
-                        updatePreferences({ activePersonaId: p.id }).then(() =>
-                          showToast(`已将「${p.name}」设为默认身份`),
-                        ),
-                      );
+                      void savePersonas(next)
+                        .then(() => showToast(`已将「${p.name}」设为默认身份`))
+                        .catch((err) => showToast(formatHostError(err, '切换默认身份失败'), true));
                     }}
                   >
                     <Avatar src={p.avatarUrl} name={p.name} size={40} />
@@ -161,7 +185,7 @@ export function PersonasSheet({ open, onClose }: { open: boolean; onClose: () =>
                       className="apple-icon-btn"
                       style={{ color: 'var(--apple-red)' }}
                       aria-label="删除"
-                      onClick={() => void handleDelete(p.id)}
+                      onClick={() => setPendingDelete(p)}
                     >
                       <TrashIcon size={17} />
                     </button>
@@ -172,6 +196,22 @@ export function PersonasSheet({ open, onClose }: { open: boolean; onClose: () =>
           </div>
         </div>
       )}
+
+      <AlertDialog
+        open={Boolean(pendingDelete)}
+        title="删除这个身份？"
+        message={`确定删除「${pendingDelete?.name ?? ''}」吗？`}
+        confirmLabel="删除"
+        destructive
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          const target = pendingDelete;
+          setPendingDelete(null);
+          if (target) {
+            void handleDelete(target.id);
+          }
+        }}
+      />
     </DetentSheet>
   );
 }

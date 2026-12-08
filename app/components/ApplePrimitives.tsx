@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { SearchIcon, XMarkIcon } from './Icons.tsx';
 
 export function Avatar({
@@ -14,6 +14,10 @@ export function Avatar({
   rounded?: number;
 }) {
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
   const initial = (name || '角').trim().slice(0, 1);
 
   if (src && !failed) {
@@ -125,41 +129,45 @@ export function LargeTitleHeader({
   belowSearch?: ReactNode;
 }) {
   return (
-    <header className={`ios-nav-header ${scrolled ? 'scrolled' : ''}`}>
-      <div className="ios-nav-bar">
-        <div />
-        <div className="ios-nav-compact-title">{title}</div>
-        <div className="ios-nav-trailing">{trailing}</div>
-      </div>
-      <div className="ios-large-title-wrap">
-        <h1 className="ios-large-title">{title}</h1>
-      </div>
-      {onSearchChange !== undefined && (
-        <div className="ios-search-wrap">
-          <div className="ios-search-field">
-            <SearchIcon size={16} style={{ color: 'var(--apple-label-secondary)' }} />
-            <input
-              type="search"
-              className="ios-search-input"
-              value={searchValue ?? ''}
-              onChange={(e) => onSearchChange(e.target.value)}
-              placeholder={searchPlaceholder ?? '搜索'}
-            />
-            {Boolean(searchValue) && (
-              <button
-                type="button"
-                className="ios-clear-btn"
-                aria-label="清除搜索"
-                onClick={() => onSearchChange('')}
-              >
-                <XMarkIcon size={12} />
-              </button>
-            )}
-          </div>
+    <>
+      <header className={`ios-nav-header ${scrolled ? 'scrolled' : ''}`}>
+        <div className="ios-nav-bar">
+          <div />
+          <div className="ios-nav-compact-title">{title}</div>
+          <div className="ios-nav-trailing">{trailing}</div>
         </div>
-      )}
-      {belowSearch}
-    </header>
+      </header>
+      <div className="ios-large-header-flow">
+        <div className="ios-large-title-wrap">
+          <h1 className="ios-large-title">{title}</h1>
+        </div>
+        {onSearchChange !== undefined && (
+          <div className="ios-search-wrap">
+            <div className="ios-search-field">
+              <SearchIcon size={16} style={{ color: 'var(--apple-label-secondary)' }} />
+              <input
+                type="search"
+                className="ios-search-input"
+                value={searchValue ?? ''}
+                onChange={(e) => onSearchChange(e.target.value)}
+                placeholder={searchPlaceholder ?? '搜索'}
+              />
+              {Boolean(searchValue) && (
+                <button
+                  type="button"
+                  className="ios-clear-btn"
+                  aria-label="清除搜索"
+                  onClick={() => onSearchChange('')}
+                >
+                  <XMarkIcon size={12} />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+        {belowSearch}
+      </div>
+    </>
   );
 }
 
@@ -168,6 +176,7 @@ export function DetentSheet({
   title,
   onClose,
   size = 'large',
+  closeLabel = '关闭',
   trailing,
   children,
 }: {
@@ -175,10 +184,52 @@ export function DetentSheet({
   title: string;
   onClose: () => void;
   size?: 'medium' | 'large';
+  closeLabel?: string;
   trailing?: ReactNode;
   children: ReactNode;
 }) {
+  const [dragY, setDragY] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const dragStartYRef = useRef<number | null>(null);
+  const didDragRef = useRef(false);
+
+  useEffect(() => {
+    if (!open) {
+      setDragY(0);
+      setDragging(false);
+      dragStartYRef.current = null;
+      didDragRef.current = false;
+    }
+  }, [open]);
+
   if (!open) return null;
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    dragStartYRef.current = e.touches[0].clientY;
+    didDragRef.current = false;
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (dragStartYRef.current === null) return;
+    const dy = e.touches[0].clientY - dragStartYRef.current;
+    if (dy > 6) {
+      didDragRef.current = true;
+      setDragging(true);
+      setDragY(dy);
+    } else if (didDragRef.current) {
+      setDragY(Math.max(0, dy));
+    }
+  };
+
+  const handleTouchEnd = () => {
+    const shouldClose = dragY > 80;
+    dragStartYRef.current = null;
+    setDragging(false);
+    setDragY(0);
+    if (shouldClose) {
+      onClose();
+    }
+  };
 
   return (
     <div
@@ -190,13 +241,35 @@ export function DetentSheet({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className={`detent-sheet ${size}`}>
-        <div className="sheet-handle-bar" onClick={onClose}>
+      <div
+        className={`detent-sheet ${size}${dragging ? ' dragging' : ''}`}
+        style={dragY > 0 ? { transform: `translateY(${dragY}px)` } : undefined}
+      >
+        <div
+          className="sheet-handle-bar"
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          onTouchCancel={handleTouchEnd}
+          onClick={() => {
+            if (didDragRef.current) {
+              didDragRef.current = false;
+              return;
+            }
+            onClose();
+          }}
+        >
           <div className="sheet-handle" />
         </div>
-        <div className="sheet-header">
+        <div
+          className="sheet-header"
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          onTouchCancel={handleTouchEnd}
+        >
           <button type="button" className="apple-btn-plain" onClick={onClose}>
-            关闭
+            {closeLabel}
           </button>
           <div className="sheet-title">{title}</div>
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>{trailing}</div>

@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { formatHostError } from '../bridge/hostBridge.ts';
 import { AlertDialog, DetentSheet } from '../components/ApplePrimitives.tsx';
 import { CheckIcon, PlusIcon, TrashIcon } from '../components/Icons.tsx';
 import type { DialoguePreset } from '../domain/types.ts';
@@ -8,9 +9,24 @@ export function PresetsSheet({ open, onClose }: { open: boolean; onClose: () => 
   const { presets, preferences, updatePreferences, savePreset, deletePreset, showToast } = useApp();
 
   const [editing, setEditing] = useState<DialoguePreset | null>(null);
+  const [originalName, setOriginalName] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<DialoguePreset | null>(null);
 
+  useEffect(() => {
+    if (!open) {
+      setEditing(null);
+      setOriginalName(null);
+      setPendingDelete(null);
+    }
+  }, [open]);
+
+  const activePresetName =
+    preferences.activePresetName ||
+    presets.find((p) => p.isDefault)?.name ||
+    presets[0]?.name;
+
   const openEditor = (preset?: DialoguePreset) => {
+    setOriginalName(preset ? preset.name : null);
     setEditing(
       preset
         ? { ...preset }
@@ -20,22 +36,44 @@ export function PresetsSheet({ open, onClose }: { open: boolean; onClose: () => 
             temperature: 0.85,
             maxTokens: 1200,
             contextTurns: 24,
-            isDefault: false,
+            isDefault: presets.length === 0,
           },
     );
   };
 
   const handleSave = async () => {
-    if (!editing || !editing.name.trim()) {
+    const trimmedName = editing?.name.trim() ?? '';
+    if (!editing || !trimmedName) {
       showToast('请填写预设名称', true);
       return;
     }
+    if (
+      presets.some(
+        (p) =>
+          p.name.trim().toLowerCase() === trimmedName.toLowerCase() &&
+          p.name !== originalName,
+      )
+    ) {
+      showToast('已有同名预设，请换一个名称', true);
+      return;
+    }
     try {
-      await savePreset({ ...editing, name: editing.name.trim() });
+      await savePreset(
+        {
+          ...editing,
+          name: trimmedName,
+          isDefault:
+            editing.isDefault ||
+            presets.length === 0 ||
+            (Boolean(originalName) && activePresetName === originalName),
+        },
+        originalName ?? undefined,
+      );
       showToast('已保存对话预设');
       setEditing(null);
+      setOriginalName(null);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '保存预设失败', true);
+      showToast(formatHostError(err, '保存预设失败'), true);
     }
   };
 
@@ -43,9 +81,14 @@ export function PresetsSheet({ open, onClose }: { open: boolean; onClose: () => 
     <DetentSheet
       open={open}
       title={editing ? '编辑对话预设' : '对话预设'}
+      closeLabel={editing ? '返回' : '关闭'}
       onClose={() => {
-        if (editing) setEditing(null);
-        else onClose();
+        if (editing) {
+          setEditing(null);
+          setOriginalName(null);
+        } else {
+          onClose();
+        }
       }}
       trailing={
         editing ? (
@@ -177,7 +220,7 @@ export function PresetsSheet({ open, onClose }: { open: boolean; onClose: () => 
           <div className="inset-section-title">全部预设（点按设为默认）</div>
           <div className="inset-group">
             {presets.map((p) => {
-              const active = p.name === preferences.activePresetName || p.isDefault;
+              const active = p.name === activePresetName;
               return (
                 <div key={p.name} className="inset-row">
                   <button
@@ -241,8 +284,13 @@ export function PresetsSheet({ open, onClose }: { open: boolean; onClose: () => 
         destructive
         onCancel={() => setPendingDelete(null)}
         onConfirm={() => {
-          if (pendingDelete) void deletePreset(pendingDelete.name);
+          const target = pendingDelete;
           setPendingDelete(null);
+          if (target) {
+            void deletePreset(target.name).catch((err) =>
+              showToast(formatHostError(err, '删除预设失败'), true),
+            );
+          }
         }}
       />
     </DetentSheet>

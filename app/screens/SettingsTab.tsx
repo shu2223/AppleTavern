@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { hostBridge } from '../bridge/hostBridge.ts';
+import { formatHostError, hostBridge } from '../bridge/hostBridge.ts';
 import {
   AppleSwitch,
   DetentSheet,
@@ -75,7 +75,7 @@ export function SettingsTab() {
         showToast('已完成整包导入搬家');
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '导入备份失败', true);
+      showToast(formatHostError(err, '导入备份失败'), true);
     } finally {
       setBusyBackup(false);
     }
@@ -87,7 +87,7 @@ export function SettingsTab() {
       await hostBridge.exportFullBackup();
       showToast('已准备好本机完整备份');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '导出备份失败', true);
+      showToast(formatHostError(err, '导出备份失败'), true);
     } finally {
       setBusyBackup(false);
     }
@@ -99,7 +99,7 @@ export function SettingsTab() {
       const info = await hostBridge.checkForUpdate();
       setUpdateInfo(info);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '检查更新失败，请检查网络', true);
+      showToast(formatHostError(err, '检查更新失败，请检查网络'), true);
     } finally {
       setCheckingUpdate(false);
     }
@@ -108,7 +108,9 @@ export function SettingsTab() {
   const handleDownloadIpa = async () => {
     if (!updateInfo?.ipaDownloadUrl || !updateInfo?.ipaFileName) {
       if (updateInfo?.htmlUrl) {
-        window.open(updateInfo.htmlUrl, '_blank', 'noopener');
+        void hostBridge
+          .openExternalUrl(updateInfo.htmlUrl)
+          .catch((err) => showToast(formatHostError(err, '无法打开发布页'), true));
       }
       return;
     }
@@ -117,17 +119,20 @@ export function SettingsTab() {
       await hostBridge.downloadReleaseIpa(updateInfo.ipaDownloadUrl, updateInfo.ipaFileName);
       showToast('已拉取安装包，请在弹出菜单中选择安装或存储');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '拉取安装包失败', true);
+      showToast(formatHostError(err, '拉取安装包失败'), true);
     } finally {
       setDownloadingUpdate(false);
     }
   };
 
+  const displayVersion = typeof version === 'string' && version ? version : '1.0.2';
+  const safeFontScaleIndex = Math.min(4, Math.max(0, Math.round(preferences.fontScaleIndex ?? 2)));
+
   return (
     <div className="tab-viewport">
       <div
         className="tab-scroll grouped"
-        onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 18)}
+        onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 36)}
       >
         <LargeTitleHeader title="设置" scrolled={scrolled} />
 
@@ -236,7 +241,7 @@ export function SettingsTab() {
                 >
                   <span className="inset-row-title">阅读字号</span>
                   <span className="tabular-nums" style={{ fontSize: 13, color: 'var(--apple-label-secondary)' }}>
-                    第 {preferences.fontScaleIndex + 1} / 5 档
+                    第 {safeFontScaleIndex + 1} / 5 档
                   </span>
                 </div>
                 <div
@@ -257,7 +262,7 @@ export function SettingsTab() {
                   min={0}
                   max={4}
                   step={1}
-                  value={preferences.fontScaleIndex}
+                  value={safeFontScaleIndex}
                   onChange={(e) =>
                     void updatePreferences({ fontScaleIndex: Number(e.target.value) })
                   }
@@ -273,7 +278,10 @@ export function SettingsTab() {
               <AppleSwitch
                 label="后台回复完成提醒"
                 checked={preferences.notifyOnBackgroundDone}
-                onChange={(v) => void updatePreferences({ notifyOnBackgroundDone: v })}
+                onChange={(v) => {
+                  if (v) void hostBridge.requestNotificationPermission();
+                  void updatePreferences({ notifyOnBackgroundDone: v });
+                }}
               />
             </div>
           </div>
@@ -352,7 +360,7 @@ export function SettingsTab() {
                   若遇异常无法进入，连续快速退出再打开 5 次可触发安全恢复
                 </div>
               </div>
-              <span className="inset-row-value tabular-nums">v{version}</span>
+              <span className="inset-row-value tabular-nums">v{displayVersion}</span>
             </div>
           </div>
         </div>
@@ -410,7 +418,11 @@ export function SettingsTab() {
                   type="button"
                   className="apple-btn-plain"
                   style={{ justifyContent: 'center' }}
-                  onClick={() => window.open(updateInfo.htmlUrl, '_blank', 'noopener')}
+                  onClick={() => {
+                    void hostBridge
+                      .openExternalUrl(updateInfo.htmlUrl)
+                      .catch((err) => showToast(formatHostError(err, '无法打开发布页'), true));
+                  }}
                 >
                   前往发布页查看详情
                 </button>

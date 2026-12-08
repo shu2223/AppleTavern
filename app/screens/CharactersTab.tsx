@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertDialog,
   Avatar,
@@ -15,12 +15,13 @@ import {
   StarIcon,
   TrashIcon,
 } from '../components/Icons.tsx';
-import { hostBridge } from '../bridge/hostBridge.ts';
+import { formatHostError, hostBridge } from '../bridge/hostBridge.ts';
 import type { CharacterCard } from '../domain/types.ts';
 import { useApp } from '../state/AppContext.tsx';
 
 export function CharactersTab() {
   const {
+    loading,
     characters,
     openChat,
     saveCharacter,
@@ -38,6 +39,8 @@ export function CharactersTab() {
   const [editorOpen, setEditorOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<CharacterCard | null>(null);
   const longPressTimer = useRef<number | null>(null);
+  const longPressedRef = useRef(false);
+  const touchOriginRef = useRef<{ x: number; y: number } | null>(null);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -53,8 +56,10 @@ export function CharactersTab() {
   }, [characters, filter, search]);
 
   const startLongPress = (card: CharacterCard) => {
+    longPressedRef.current = false;
     if (longPressTimer.current) window.clearTimeout(longPressTimer.current);
     longPressTimer.current = window.setTimeout(() => {
+      longPressedRef.current = true;
       setMenuChar(card);
       longPressTimer.current = null;
     }, 420);
@@ -67,11 +72,15 @@ export function CharactersTab() {
     }
   };
 
+  useEffect(() => {
+    return () => cancelLongPress();
+  }, []);
+
   return (
     <div className="tab-viewport">
       <div
         className="tab-scroll"
-        onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 18)}
+        onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 36)}
       >
         <LargeTitleHeader
           title="角色"
@@ -103,7 +112,11 @@ export function CharactersTab() {
           }
         />
 
-        {filtered.length === 0 ? (
+        {loading && characters.length === 0 ? (
+          <div className="empty-state">
+            <p className="empty-state-desc">正在读取本地角色库…</p>
+          </div>
+        ) : filtered.length === 0 ? (
           <div className="empty-state">
             <div className="empty-state-icon">
               <PersonGridIcon size={44} />
@@ -133,14 +146,41 @@ export function CharactersTab() {
                 key={card.id || card.name}
                 type="button"
                 className="character-card"
-                onTouchStart={() => startLongPress(card)}
-                onTouchEnd={cancelLongPress}
-                onTouchCancel={cancelLongPress}
+                onTouchStart={(e) => {
+                  touchOriginRef.current = {
+                    x: e.touches[0].clientX,
+                    y: e.touches[0].clientY,
+                  };
+                  startLongPress(card);
+                }}
+                onTouchMove={(e) => {
+                  if (!touchOriginRef.current) return;
+                  const dx = e.touches[0].clientX - touchOriginRef.current.x;
+                  const dy = e.touches[0].clientY - touchOriginRef.current.y;
+                  if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
+                    touchOriginRef.current = null;
+                    cancelLongPress();
+                  }
+                }}
+                onTouchEnd={() => {
+                  touchOriginRef.current = null;
+                  cancelLongPress();
+                }}
+                onTouchCancel={() => {
+                  touchOriginRef.current = null;
+                  cancelLongPress();
+                }}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   setMenuChar(card);
                 }}
-                onClick={() => void openChat(card.id)}
+                onClick={() => {
+                  if (longPressedRef.current) {
+                    longPressedRef.current = false;
+                    return;
+                  }
+                  void openChat(card.id);
+                }}
               >
                 <div className="character-card-media">
                   {card.avatarUrl ? (
@@ -206,9 +246,9 @@ export function CharactersTab() {
                   label: menuChar.fav ? '取消收藏' : '收藏置顶',
                   icon: <StarIcon size={17} filled={menuChar.fav} />,
                   onSelect: () => {
-                    void saveCharacter({ ...menuChar, fav: !menuChar.fav }).then(() =>
-                      showToast(menuChar.fav ? '已取消收藏' : '已加入收藏'),
-                    );
+                    void saveCharacter({ ...menuChar, fav: !menuChar.fav })
+                      .then(() => showToast(menuChar.fav ? '已取消收藏' : '已加入收藏'))
+                      .catch((e: unknown) => showToast(formatHostError(e, '更新收藏失败'), true));
                   },
                 },
                 {
@@ -225,10 +265,10 @@ export function CharactersTab() {
                   onSelect: () => {
                     void hostBridge
                       .exportCharacter(menuChar.id)
-                      .then(() => showToast('已调起分享菜单'))
-                      .catch((e: unknown) =>
-                        showToast(e instanceof Error ? e.message : '导出失败', true),
-                      );
+                      .then((delivered) => {
+                        if (delivered) showToast('已调起分享菜单');
+                      })
+                      .catch((e: unknown) => showToast(formatHostError(e, '导出失败'), true));
                   },
                 },
                 {
@@ -261,8 +301,13 @@ export function CharactersTab() {
         destructive
         onCancel={() => setPendingDelete(null)}
         onConfirm={() => {
-          if (pendingDelete) void deleteCharacter(pendingDelete.id);
+          const target = pendingDelete;
           setPendingDelete(null);
+          if (target) {
+            void deleteCharacter(target.id).catch((e: unknown) =>
+              showToast(formatHostError(e, '删除角色失败'), true),
+            );
+          }
         }}
       />
     </div>

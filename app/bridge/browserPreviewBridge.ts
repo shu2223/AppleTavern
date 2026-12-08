@@ -26,7 +26,7 @@ interface PreviewStore {
 
 function makeDefaultPreviewStore(): PreviewStore {
   const luna: CharacterCard = {
-    id: 'Seraphina.png',
+    id: 'Seraphina',
     name: '塞拉菲娜',
     tagline: '雨夜书店店主 · 温柔克制的倾听者',
     description: '在老街转角经营一家通宵旧书店，喜欢煮热红茶，总能敏锐察觉来客的情绪。',
@@ -42,7 +42,7 @@ function makeDefaultPreviewStore(): PreviewStore {
   };
 
   const linxi: CharacterCard = {
-    id: 'Linxi.png',
+    id: 'Linxi',
     name: '林汐',
     tagline: '天文台值班员 · 安静陪你看星星的人',
     description: '常年在山顶天文台值夜班，习惯用简洁温暖的话语记录每一晚的星象与心事。',
@@ -205,9 +205,14 @@ export const previewBridge = {
     version: string;
   }> {
     const store = loadStore();
+    const preferences: AppPreferences = {
+      ...DEFAULT_APP_PREFERENCES,
+      ...store.preferences,
+      connectionModels: store.preferences.connectionModels ?? {},
+    };
     const summaries = this.buildSummaries(store);
     return {
-      preferences: store.preferences,
+      preferences,
       characters: store.characters,
       summaries,
       personas: store.personas,
@@ -219,7 +224,7 @@ export const previewBridge = {
         allowEndpointOverrides: true,
         allowExternalImport: true,
       },
-      version: '1.0.0',
+      version: '1.0.2',
     };
   },
 
@@ -276,7 +281,7 @@ export const previewBridge = {
       userName,
       fileName,
       createDate: new Date().toISOString(),
-      worldBooks: character.linkedWorldBook ? [character.linkedWorldBook] : [],
+      worldBooks: character.linkedWorldBook ? [character.linkedWorldBook] : undefined,
       rawMetadata: {},
       messages: firstText
         ? [

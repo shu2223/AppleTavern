@@ -3,12 +3,13 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type Dispatch,
   type ReactNode,
   type SetStateAction,
 } from 'react';
-import { hostBridge } from '../bridge/hostBridge.ts';
+import { formatHostError, hostBridge } from '../bridge/hostBridge.ts';
 import type {
   AppPreferences,
   CharacterCard,
@@ -45,7 +46,10 @@ interface AppContextValue {
   policy: IosPolicyCapabilities;
   activeChat: ChatSession | null;
   openChat: (characterId: string, fileName?: string) => Promise<void>;
-  startNewChatWithCharacter: (character: CharacterCard, greeting?: string) => Promise<void>;
+  startNewChatWithCharacter: (
+    character: CharacterCard,
+    greeting?: string,
+  ) => Promise<ChatSession | null>;
   closeChat: () => void;
   setActiveChat: Dispatch<SetStateAction<ChatSession | null>>;
   togglePinChat: (characterId: string, fileName: string) => Promise<void>;
@@ -55,7 +59,7 @@ interface AppContextValue {
   importCharacterFromPicker: () => Promise<void>;
   saveWorldBook: (book: WorldBook) => Promise<void>;
   deleteWorldBook: (name: string) => Promise<void>;
-  savePreset: (preset: DialoguePreset) => Promise<void>;
+  savePreset: (preset: DialoguePreset, previousName?: string) => Promise<void>;
   deletePreset: (name: string) => Promise<void>;
   savePersonas: (next: PersonaItem[]) => Promise<void>;
   saveConnection: (conn: ModelConnectionProfile, apiKeyPlain?: string) => Promise<void>;
@@ -69,7 +73,7 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
-  const [version, setVersion] = useState('1.0.1');
+  const [version, setVersion] = useState('1.0.2');
   const [activeTab, setActiveTab] = useState<RootTab>('chats');
   const [preferences, setPreferences] = useState<AppPreferences>(DEFAULT_APP_PREFERENCES);
   const [characters, setCharacters] = useState<CharacterCard[]>([]);
@@ -85,12 +89,28 @@ export function AppProvider({ children }: { children: ReactNode }) {
   });
   const [activeChat, setActiveChat] = useState<ChatSession | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
+  const preferencesRef = useRef<AppPreferences>(DEFAULT_APP_PREFERENCES);
+  preferencesRef.current = preferences;
+  const toastTimerRef = useRef<number | null>(null);
+  const notificationPermissionCheckedRef = useRef(false);
 
   const showToast = useCallback((message: string, isError = false) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
     setToast({ message, isError });
-    window.setTimeout(() => {
-      setToast((prev) => (prev?.message === message ? null : prev));
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setToast(null);
     }, 2800);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
   }, []);
 
   const applyThemeAndFont = useCallback((prefs: AppPreferences) => {
@@ -107,6 +127,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const refreshAll = useCallback(async () => {
     try {
       const data = await hostBridge.loadInitialData();
+      preferencesRef.current = data.preferences;
       setPreferences(data.preferences);
       applyThemeAndFont(data.preferences);
       setCharacters(data.characters);
@@ -117,8 +138,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setConnections(data.connections);
       setPolicy(data.policy);
       setVersion(data.version);
+      if (!notificationPermissionCheckedRef.current) {
+        notificationPermissionCheckedRef.current = true;
+        if (data.preferences.notifyOnBackgroundDone) {
+          void hostBridge.ensureNotificationPermissionIfNeeded();
+        }
+      }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '加载数据失败', true);
+      showToast(formatHostError(err, '加载数据失败'), true);
     } finally {
       setLoading(false);
     }
@@ -140,23 +167,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const updatePreferences = useCallback(
     async (patch: Partial<AppPreferences>) => {
-      const next = { ...preferences, ...patch };
+      const next = { ...preferencesRef.current, ...patch };
+      preferencesRef.current = next;
       setPreferences(next);
       applyThemeAndFont(next);
       try {
         await hostBridge.savePreferences(next);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : '保存设置失败', true);
+        showToast(formatHostError(err, '保存设置失败'), true);
       }
     },
-    [applyThemeAndFont, preferences, showToast],
+    [applyThemeAndFont, showToast],
   );
 
   const startNewChatWithCharacter = useCallback(
-    async (character: CharacterCard, greeting?: string) => {
+    async (character: CharacterCard, greeting?: string): Promise<ChatSession | null> => {
       try {
+        const curPrefs = preferencesRef.current;
         const activePersona =
-          personas.find((p) => p.id === preferences.activePersonaId) ??
+          personas.find((p) => p.id === curPrefs.activePersonaId) ??
           personas.find((p) => p.isDefault) ??
           personas[0];
         const session = await hostBridge.createChat(
@@ -166,11 +195,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
         );
         setActiveChat(session);
         await refreshAll();
+        return session;
       } catch (err) {
-        showToast(err instanceof Error ? err.message : '新建对话失败', true);
+        showToast(formatHostError(err, '新建对话失败'), true);
+        return null;
       }
     },
-    [personas, preferences.activePersonaId, refreshAll, showToast],
+    [personas, refreshAll, showToast],
   );
 
   const openChat = useCallback(
@@ -192,7 +223,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           await startNewChatWithCharacter(char);
         }
       } catch (err) {
-        showToast(err instanceof Error ? err.message : '打开对话失败', true);
+        showToast(formatHostError(err, '打开对话失败'), true);
       }
     },
     [characters, showToast, startNewChatWithCharacter, summaries],
@@ -205,18 +236,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const togglePinChat = useCallback(
     async (characterId: string, fileName: string) => {
-      const exists = preferences.pinnedChats.some(
+      const curPinned = preferencesRef.current.pinnedChats;
+      const exists = curPinned.some(
         (p) => p.characterId === characterId && p.fileName === fileName,
       );
       const nextPinned = exists
-        ? preferences.pinnedChats.filter(
+        ? curPinned.filter(
             (p) => !(p.characterId === characterId && p.fileName === fileName),
           )
-        : [{ characterId, fileName }, ...preferences.pinnedChats];
+        : [{ characterId, fileName }, ...curPinned];
       await updatePreferences({ pinnedChats: nextPinned });
       await refreshAll();
     },
-    [preferences.pinnedChats, refreshAll, updatePreferences],
+    [refreshAll, updatePreferences],
   );
 
   const deleteChatSummary = useCallback(
@@ -226,7 +258,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         await refreshAll();
         showToast('已删除对话');
       } catch (err) {
-        showToast(err instanceof Error ? err.message : '删除对话失败', true);
+        showToast(formatHostError(err, '删除对话失败'), true);
       }
     },
     [refreshAll, showToast],
@@ -258,35 +290,44 @@ export function AppProvider({ children }: { children: ReactNode }) {
         showToast(`已导入角色「${card.name}」`);
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '导入角色失败', true);
+      showToast(formatHostError(err, '导入角色失败'), true);
     }
   }, [refreshAll, showToast]);
 
   const saveWorldBook = useCallback(
     async (book: WorldBook) => {
       await hostBridge.saveWorldBook(book);
-      const enabledSet = new Set(preferences.enabledWorldBooks);
+      const enabledSet = new Set(preferencesRef.current.enabledWorldBooks);
       if (book.enabled) enabledSet.add(book.name);
       else enabledSet.delete(book.name);
       await updatePreferences({ enabledWorldBooks: [...enabledSet] });
       await refreshAll();
     },
-    [preferences.enabledWorldBooks, refreshAll, updatePreferences],
+    [refreshAll, updatePreferences],
   );
 
   const deleteWorldBook = useCallback(
     async (name: string) => {
       await hostBridge.deleteWorldBook(name);
+      const nextEnabled = preferencesRef.current.enabledWorldBooks.filter((n) => n !== name);
+      if (nextEnabled.length !== preferencesRef.current.enabledWorldBooks.length) {
+        await updatePreferences({ enabledWorldBooks: nextEnabled });
+      }
       await refreshAll();
       showToast('已删除世界书');
     },
-    [refreshAll, showToast],
+    [refreshAll, showToast, updatePreferences],
   );
 
   const savePreset = useCallback(
-    async (preset: DialoguePreset) => {
+    async (preset: DialoguePreset, previousName?: string) => {
       await hostBridge.savePreset(preset);
-      if (preset.isDefault) {
+      if (previousName && previousName !== preset.name) {
+        await hostBridge.deletePreset(previousName).catch(() => {});
+        if (preferencesRef.current.activePresetName === previousName || preset.isDefault) {
+          await updatePreferences({ activePresetName: preset.name });
+        }
+      } else if (preset.isDefault) {
         await updatePreferences({ activePresetName: preset.name });
       }
       await refreshAll();
@@ -297,10 +338,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const deletePreset = useCallback(
     async (name: string) => {
       await hostBridge.deletePreset(name);
+      if (preferencesRef.current.activePresetName === name) {
+        await updatePreferences({ activePresetName: '' });
+      }
       await refreshAll();
       showToast('已删除预设');
     },
-    [refreshAll, showToast],
+    [refreshAll, showToast, updatePreferences],
   );
 
   const savePersonas = useCallback(
@@ -318,24 +362,37 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const saveConnection = useCallback(
     async (conn: ModelConnectionProfile, apiKeyPlain?: string) => {
       const saved = await hostBridge.saveConnection(conn, apiKeyPlain);
-      if (saved.isActive || !preferences.activeConnectionId) {
-        await updatePreferences({ activeConnectionId: saved.id });
-      }
+      const curPrefs = preferencesRef.current;
+      const nextModels = {
+        ...curPrefs.connectionModels,
+        [saved.id]: saved.model,
+      };
+      const nextActiveId =
+        saved.isActive || !curPrefs.activeConnectionId ? saved.id : curPrefs.activeConnectionId;
+      await updatePreferences({
+        connectionModels: nextModels,
+        activeConnectionId: nextActiveId,
+      });
       await refreshAll();
     },
-    [preferences.activeConnectionId, refreshAll, updatePreferences],
+    [refreshAll, updatePreferences],
   );
 
   const deleteConnection = useCallback(
     async (id: string) => {
       await hostBridge.deleteConnection(id);
-      if (preferences.activeConnectionId === id) {
-        await updatePreferences({ activeConnectionId: '' });
+      const curPrefs = preferencesRef.current;
+      const nextModels = { ...curPrefs.connectionModels };
+      delete nextModels[id];
+      const patch: Partial<AppPreferences> = { connectionModels: nextModels };
+      if (curPrefs.activeConnectionId === id) {
+        patch.activeConnectionId = '';
       }
+      await updatePreferences(patch);
       await refreshAll();
       showToast('已删除模型配置');
     },
-    [preferences.activeConnectionId, refreshAll, showToast, updatePreferences],
+    [refreshAll, showToast, updatePreferences],
   );
 
   return (

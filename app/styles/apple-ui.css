@@ -132,6 +132,10 @@ select {
   align-items: center;
 }
 
+.ios-large-header-flow {
+  padding-bottom: 2px;
+}
+
 .ios-large-title-wrap {
   padding: 2px 16px 10px;
 }
@@ -536,8 +540,10 @@ select {
   color: #ffffff;
   font-size: 14px;
   font-weight: 600;
+  white-space: nowrap;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   cursor: pointer;
 }
@@ -565,6 +571,10 @@ select {
   cursor: pointer;
   transition: transform var(--apple-dur-snappy) var(--apple-spring-snappy),
     background var(--apple-dur-fast) ease;
+}
+
+.chat-row.dragging {
+  transition: none;
 }
 
 .chat-row:active {
@@ -1090,6 +1100,12 @@ select {
   overflow: hidden;
   padding-bottom: var(--safe-bottom);
   animation: sheet-up var(--apple-dur-smooth) var(--apple-spring-smooth);
+  transition: transform var(--apple-dur-snappy) var(--apple-spring-snappy);
+}
+
+.detent-sheet.dragging {
+  animation: none;
+  transition: none;
 }
 
 .detent-sheet.medium {
@@ -1116,6 +1132,7 @@ select {
   display: flex;
   justify-content: center;
   cursor: grab;
+  touch-action: none;
 }
 
 .sheet-handle {
@@ -1131,6 +1148,7 @@ select {
   grid-template-columns: 72px 1fr 72px;
   align-items: center;
   border-bottom: 0.5px solid var(--apple-separator);
+  touch-action: none;
 }
 
 .sheet-title {

@@ -1,7 +1,7 @@
 export type ThemeMode = 'system' | 'light' | 'dark';
 
 export interface CharacterCard {
-  id: string; // avatar filename e.g. "Seraphina.png"
+  id: string; // character storage stem without .png e.g. "Seraphina"
   name: string;
   tagline: string;
   description: string;
@@ -57,7 +57,7 @@ export interface ChatSession {
   createDate: string;
   messages: ChatMessage[];
   personaName?: string;
-  worldBooks: string[];
+  worldBooks?: string[];
   presetName?: string;
   wallpaperUrl?: string;
   rawMetadata: Record<string, unknown>;
@@ -110,6 +110,7 @@ export interface ModelConnectionProfile {
   model: string;
   customUrl?: string;
   secretId?: string;
+  secretKey?: string;
   apiKeyHint?: string;
   isActive: boolean;
 }
@@ -123,6 +124,7 @@ export interface AppPreferences {
   activePresetName: string;
   activePersonaId: string;
   enabledWorldBooks: string[];
+  connectionModels: Record<string, string>;
 }
 
 export interface IosPolicyCapabilities {
@@ -142,4 +144,5 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
   activePresetName: '默认对话预设',
   activePersonaId: 'default',
   enabledWorldBooks: [],
+  connectionModels: {},
 };
