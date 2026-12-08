@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { recordDebugLog } from './bridge/debugLog.ts';
 import { ChatBubbleIcon, GearIcon, PersonGridIcon } from './components/Icons.tsx';
 import { CharactersTab } from './screens/CharactersTab.tsx';
 import { ChatScreen } from './screens/ChatScreen.tsx';
@@ -18,6 +19,11 @@ class ErrorBoundary extends Component<
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('AppleTavern UI error:', error, info);
+    recordDebugLog(
+      'error',
+      'ui.error_boundary',
+      `${error.message || 'UI crash'} | ${(info.componentStack || '').slice(0, 600)}`,
+    );
   }
 
   render() {
@@ -41,7 +47,7 @@ class ErrorBoundary extends Component<
 }
 
 function RootShell() {
-  const { activeTab, setActiveTab, activeChat, toast } = useApp();
+  const { activeTab, setActiveTab, activeChat, toast, dismissToast } = useApp();
 
   return (
     <div className="app-shell">
@@ -88,6 +94,7 @@ function RootShell() {
         <div
           className={`apple-toast apple-glass ${toast.isError ? 'error' : ''}`}
           role="status"
+          onClick={dismissToast}
         >
           {toast.message}
         </div>

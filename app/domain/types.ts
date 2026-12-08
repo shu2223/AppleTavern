@@ -171,7 +171,13 @@ export type ProviderSourceId =
   | 'makersuite'
   | 'openrouter'
   | 'deepseek'
+  | 'nanogpt'
   | 'custom';
+
+export interface ProviderModelCandidate {
+  id: string;
+  label?: string;
+}
 
 export interface ModelConnectionProfile {
   id: string;

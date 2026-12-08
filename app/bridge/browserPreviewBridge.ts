@@ -16,6 +16,8 @@ import type {
   IosPolicyCapabilities,
   ModelConnectionProfile,
   PersonaItem,
+  ProviderModelCandidate,
+  ProviderSourceId,
   WorldBook,
 } from '../domain/types.ts';
 import { DEFAULT_APP_PREFERENCES } from '../domain/types.ts';
@@ -262,11 +264,11 @@ export const previewBridge = {
       presets: store.presets,
       connections: store.connections,
       policy: {
-        availableSources: ['openai', 'claude', 'makersuite', 'openrouter', 'deepseek', 'custom'],
+        availableSources: ['openai', 'claude', 'makersuite', 'openrouter', 'deepseek', 'nanogpt', 'custom'],
         allowEndpointOverrides: true,
         allowExternalImport: true,
       },
-      version: '1.0.4',
+      version: '1.0.5',
     };
   },
 
@@ -476,5 +478,46 @@ export const previewBridge = {
       onDelta(acc);
     }
     return acc;
+  },
+
+  getSampleModels(source: ProviderSourceId): ProviderModelCandidate[] {
+    switch (source) {
+      case 'nanogpt':
+        return [
+          { id: 'deepseek/deepseek-v3.2', label: 'DeepSeek V3.2' },
+          {
+            id: 'jcartu/DeepSeek-V4.1-Flash-1017-abliterated-lossless-CSF',
+            label: 'DeepSeek V4.1 Flash 1017 Abliterated',
+          },
+          { id: 'openai/gpt-4o-mini', label: 'GPT-4o mini' },
+        ];
+      case 'claude':
+        return [
+          { id: 'claude-3-5-sonnet-latest', label: 'Claude 3.5 Sonnet' },
+          { id: 'claude-3-7-sonnet-latest', label: 'Claude 3.7 Sonnet' },
+        ];
+      case 'makersuite':
+        return [
+          { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
+          { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
+        ];
+      case 'deepseek':
+        return [
+          { id: 'deepseek-chat', label: 'DeepSeek Chat' },
+          { id: 'deepseek-reasoner', label: 'DeepSeek Reasoner' },
+        ];
+      case 'openrouter':
+        return [
+          { id: 'openai/gpt-4o-mini', label: 'OpenAI: GPT-4o mini' },
+          { id: 'anthropic/claude-3.7-sonnet', label: 'Anthropic: Claude 3.7 Sonnet' },
+        ];
+      case 'openai':
+      case 'custom':
+      default:
+        return [
+          { id: 'gpt-4o-mini' },
+          { id: 'gpt-4.1-mini' },
+        ];
+    }
   },
 };

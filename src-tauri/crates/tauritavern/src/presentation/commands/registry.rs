@@ -209,6 +209,9 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         // Update commands
         super::update_commands::check_for_update,
         super::update_commands::download_release_ipa,
+        // Dev observability commands
+        super::dev_logging_commands::devlog_append_frontend_logs,
+        super::dev_logging_commands::devlog_export_bundle,
         // Bridge commands
         super::bridge::emit_event,
         super::bridge::get_client_version,

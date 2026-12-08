@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createDefaultDialoguePreset } from '../domain/nativeCodecs.ts';
-import { buildChatCompletionRequestDto, hostBridge } from './hostBridge.ts';
+import {
+  buildChatCompletionRequestDto,
+  extractProviderModels,
+  formatHostError,
+  hostBridge,
+} from './hostBridge.ts';
 
 interface RecordedCall {
   cmd: string;
@@ -88,7 +93,7 @@ test('loadInitialData normalizes VersionInfo, settings envelope, presets, world 
         return {
           agent: 'SillyTavern:1.19.1:TauriTavern',
           pkgVersion: '1.19.1',
-          tauriVersion: '1.0.4',
+          tauriVersion: '1.0.5',
           gitRevision: null,
           gitBranch: null,
           defaultUpdateChannel: 'stable',
@@ -192,7 +197,7 @@ test('loadInitialData normalizes VersionInfo, settings envelope, presets, world 
   try {
     const data = await hostBridge.loadInitialData();
     assert.equal(typeof data.version, 'string');
-    assert.equal(data.version, '1.0.4');
+    assert.equal(data.version, '1.0.5');
     assert.equal(data.preferences.theme, 'dark');
     assert.equal(data.preferences.connectionModels['openai-main'], 'gpt-4.1-mini');
     assert.deepEqual(data.preferences.pinnedChats, [
@@ -641,6 +646,104 @@ test('exportChat stages JSONL and delivers via share sheet, and openExternalUrl/
 
     await hostBridge.openExternalUrl('https://github.com/shu2223/AppleTavern/releases/latest');
     await hostBridge.copyText('你好，塞拉菲娜');
+  } finally {
+    mock.restore();
+  }
+});
+
+test('formatHostError unpacks Rust CommandError enum variants, UpstreamFailure, and nested errors', () => {
+  assert.equal(formatHostError({ BadRequest: 'Model not found: deepseek-bad' }, 'fallback'), 'Model not found: deepseek-bad');
+  assert.equal(formatHostError({ Unauthorized: 'Invalid API key' }, 'fallback'), 'Invalid API key');
+  assert.equal(formatHostError({ Forbidden: 'iOS policy disabled custom' }, 'fallback'), 'iOS policy disabled custom');
+  assert.equal(formatHostError({ InternalServerError: 'NanoGPT endpoint failed with status 402: Insufficient balance' }, 'fallback'), 'NanoGPT endpoint failed with status 402: Insufficient balance');
+  assert.equal(
+    formatHostError({ Cancelled: 'Endpoint authorization cancelled by user' }, 'fallback'),
+    '已取消自定义接入地址的连接授权',
+  );
+  assert.equal(
+    formatHostError(
+      {
+        UpstreamFailure: {
+          code: 'network.timeout',
+          category: 'network',
+          endpoint: 'https://api.nano-gpt.com/api/v1',
+          message_key: 'network.timeout',
+        },
+      },
+      'fallback',
+    ),
+    '请求超时，目标服务未在规定时间内响应 (https://api.nano-gpt.com/api/v1)',
+  );
+  assert.equal(formatHostError({ error: { message: 'Quota exceeded' } }, 'fallback'), 'Quota exceeded');
+});
+
+test('extractProviderModels normalizes, deduplicates, and sorts OpenAI, Gemini, and model arrays', () => {
+  const openAiModels = extractProviderModels({
+    data: [
+      { id: 'openai/gpt-4o-mini', name: 'GPT-4o mini' },
+      { id: 'jcartu/DeepSeek-V4.1-Flash-1017-abliterated-lossless-CSF' },
+      { id: 'openai/gpt-4o-mini', name: 'Duplicate' },
+    ],
+  });
+  assert.deepEqual(openAiModels, [
+    { id: 'jcartu/DeepSeek-V4.1-Flash-1017-abliterated-lossless-CSF' },
+    { id: 'openai/gpt-4o-mini', label: 'GPT-4o mini' },
+  ]);
+
+  const geminiModels = extractProviderModels({
+    models: [
+      { name: 'models/gemini-2.5-pro', displayName: 'Gemini 2.5 Pro' },
+      { name: 'models/gemini-2.5-flash', displayName: 'Gemini 2.5 Flash' },
+    ],
+  });
+  assert.deepEqual(geminiModels, [
+    { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
+    { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
+  ]);
+});
+
+test('testConnection supports native nanogpt secret key and returns parsed model candidates', async () => {
+  const mock = withMockTauri((cmd, args) => {
+    switch (cmd) {
+      case 'write_secret': {
+        const dto = (args as { dto: { key: string; value: string; label: string } }).dto;
+        assert.equal(dto.key, 'api_key_nanogpt');
+        assert.equal(dto.value, 'sk-nano-test');
+        return 'secret-nano-1';
+      }
+      case 'get_chat_completions_status': {
+        const dto = (args as { dto: { chat_completion_source: string; secret_id: string } }).dto;
+        assert.equal(dto.chat_completion_source, 'nanogpt');
+        assert.equal(dto.secret_id, 'secret-nano-1');
+        return {
+          data: [
+            { id: 'deepseek/deepseek-v3.2', name: 'DeepSeek V3.2' },
+            { id: 'jcartu/DeepSeek-V4.1-Flash-1017-abliterated-lossless-CSF' },
+          ],
+        };
+      }
+      default:
+        throw new Error(`Unexpected command: ${cmd}`);
+    }
+  });
+
+  try {
+    const res = await hostBridge.testConnection(
+      {
+        id: 'nanogpt-main',
+        name: 'NanoGPT',
+        source: 'nanogpt',
+        model: 'deepseek/deepseek-v3.2',
+        isActive: true,
+      },
+      'sk-nano-test',
+    );
+    assert.equal(res.secretId, 'secret-nano-1');
+    assert.equal(res.secretKey, 'api_key_nanogpt');
+    assert.deepEqual(res.models, [
+      { id: 'deepseek/deepseek-v3.2', label: 'DeepSeek V3.2' },
+      { id: 'jcartu/DeepSeek-V4.1-Flash-1017-abliterated-lossless-CSF' },
+    ]);
   } finally {
     mock.restore();
   }

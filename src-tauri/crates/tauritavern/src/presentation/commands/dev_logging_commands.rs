@@ -133,7 +133,7 @@ pub async fn devlog_export_bundle(
         .await?;
 
     let file_name = format!(
-        "tauritavern-dev-bundle-{}.zip",
+        "appletavern-debug-{}.zip",
         chrono::Utc::now().format("%Y%m%d-%H%M%S")
     );
     Ok(file_transfer::deliver(&window, output_path, &file_name)

@@ -6,8 +6,12 @@ import {
   PROVIDER_SECRET_KEYS,
 } from '../bridge/hostBridge.ts';
 import { AlertDialog, DetentSheet } from '../components/ApplePrimitives.tsx';
-import { CheckIcon, PlusIcon, TrashIcon } from '../components/Icons.tsx';
-import type { ModelConnectionProfile, ProviderSourceId } from '../domain/types.ts';
+import { CheckIcon, PlusIcon, SearchIcon, TrashIcon, XMarkIcon } from '../components/Icons.tsx';
+import type {
+  ModelConnectionProfile,
+  ProviderModelCandidate,
+  ProviderSourceId,
+} from '../domain/types.ts';
 import { useApp } from '../state/AppContext.tsx';
 
 const SOURCE_LABELS: Record<ProviderSourceId, string> = {
@@ -16,6 +20,7 @@ const SOURCE_LABELS: Record<ProviderSourceId, string> = {
   makersuite: 'Google Gemini',
   openrouter: 'OpenRouter 聚合',
   deepseek: 'DeepSeek',
+  nanogpt: 'NanoGPT',
   custom: '自定义接入地址',
 };
 
@@ -45,11 +50,15 @@ export function ModelConnectionsSheet({
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<ModelConnectionProfile | null>(null);
+  const [modelCandidates, setModelCandidates] = useState<ProviderModelCandidate[]>([]);
+  const [modelSearch, setModelSearch] = useState('');
 
   useEffect(() => {
     if (!open) {
       setEditing(null);
       setPendingDelete(null);
+      setModelCandidates([]);
+      setModelSearch('');
     }
   }, [open]);
 
@@ -63,6 +72,8 @@ export function ModelConnectionsSheet({
     connections[0]?.id;
 
   const openEditor = (conn?: ModelConnectionProfile) => {
+    setModelCandidates([]);
+    setModelSearch('');
     if (conn) {
       setEditing(conn);
       setName(conn.name);
@@ -90,6 +101,8 @@ export function ModelConnectionsSheet({
 
   const handleSourceChange = (nextSource: ProviderSourceId) => {
     setSource(nextSource);
+    setModelCandidates([]);
+    setModelSearch('');
     if (!model.trim() || model.trim() === defaultModelForSource(source)) {
       setModel(defaultModelForSource(nextSource));
     }
@@ -162,7 +175,13 @@ export function ModelConnectionsSheet({
         );
         setApiKey('');
       }
-      showToast('连接畅通，可以正常对话');
+      setModelCandidates(res.models);
+      setModelSearch('');
+      if (res.models.length > 0) {
+        showToast(`连接畅通，已拉取 ${res.models.length} 个可选模型`);
+      } else {
+        showToast('连接畅通，服务商未返回模型列表，可手动填写模型名称');
+      }
     } catch (err) {
       showToast(formatHostError(err, '测通失败，请检查密钥与地址'), true);
     } finally {
@@ -237,7 +256,27 @@ export function ModelConnectionsSheet({
               </div>
               <div className="inset-row static">
                 <div className="inset-row-body">
-                  <label className="apple-field-label">模型名称</label>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                    }}
+                  >
+                    <label className="apple-field-label" style={{ marginBottom: 0 }}>
+                      模型名称
+                    </label>
+                    <button
+                      type="button"
+                      className="apple-btn-plain"
+                      style={{ fontSize: 13, padding: 0, height: 'auto' }}
+                      disabled={testing}
+                      onClick={() => void handleTest()}
+                    >
+                      {testing ? '拉取中…' : '拉取候选模型'}
+                    </button>
+                  </div>
                   <input
                     type="text"
                     className="apple-field-input"
@@ -286,9 +325,91 @@ export function ModelConnectionsSheet({
               disabled={testing}
               onClick={() => void handleTest()}
             >
-              {testing ? '正在测试连接…' : '一键测通'}
+              {testing ? '正在测通并拉取模型…' : '一键测通并拉取模型'}
             </button>
           </div>
+
+          {modelCandidates.length > 0 && (() => {
+            const q = modelSearch.trim().toLowerCase();
+            const filtered = q
+              ? modelCandidates.filter(
+                  (c) =>
+                    c.id.toLowerCase().includes(q) ||
+                    (c.label && c.label.toLowerCase().includes(q)),
+                )
+              : modelCandidates;
+            const visible = filtered.slice(0, 60);
+
+            return (
+              <div className="inset-section">
+                <div className="inset-section-title tabular-nums">
+                  服务商可选模型（共 {modelCandidates.length} 个）
+                </div>
+                <div style={{ padding: '0 0 8px' }}>
+                  <div className="ios-search-field">
+                    <SearchIcon size={16} style={{ color: 'var(--apple-label-secondary)', flexShrink: 0 }} />
+                    <input
+                      type="text"
+                      className="ios-search-input"
+                      value={modelSearch}
+                      onChange={(e) => setModelSearch(e.target.value)}
+                      placeholder="搜索模型名称，例如 deepseek、claude…"
+                    />
+                    {modelSearch && (
+                      <button
+                        type="button"
+                        className="ios-clear-btn"
+                        aria-label="清除搜索"
+                        onClick={() => setModelSearch('')}
+                      >
+                        <XMarkIcon size={12} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="inset-group" style={{ maxHeight: 280, overflowY: 'auto' }}>
+                  {visible.map((candidate) => {
+                    const selected = candidate.id === model.trim();
+                    return (
+                      <button
+                        key={candidate.id}
+                        type="button"
+                        className="inset-row"
+                        onClick={() => setModel(candidate.id)}
+                      >
+                        <div className="inset-row-body">
+                          <div
+                            className="inset-row-title"
+                            style={{ wordBreak: 'break-all', fontSize: 15 }}
+                          >
+                            {candidate.id}
+                          </div>
+                          {candidate.label && (
+                            <div className="inset-row-subtitle">{candidate.label}</div>
+                          )}
+                        </div>
+                        {selected && (
+                          <CheckIcon size={17} style={{ color: 'var(--apple-blue)', flexShrink: 0 }} />
+                        )}
+                      </button>
+                    );
+                  })}
+                  {visible.length === 0 && (
+                    <div className="inset-row static">
+                      <div className="inset-row-subtitle">
+                        未找到匹配的模型，可直接在上方的输入框手动填写。
+                      </div>
+                    </div>
+                  )}
+                </div>
+                {filtered.length > 60 && (
+                  <div className="inset-section-footer">
+                    当前仅展示前 60 个匹配项，继续输入关键词可快速缩小范围。
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </>
       ) : (
         <div className="inset-section">

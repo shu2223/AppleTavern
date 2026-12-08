@@ -10,6 +10,7 @@ import {
   ArchiveIcon,
   BookIcon,
   ChevronRightIcon,
+  DiagnosticIcon,
   RefreshIcon,
   ShieldIcon,
   SlidersIcon,
@@ -39,6 +40,7 @@ export function SettingsTab() {
   const [scrolled, setScrolled] = useState(false);
   const [sheet, setSheet] = useState<null | 'models' | 'presets' | 'personas' | 'world'>(null);
   const [busyBackup, setBusyBackup] = useState(false);
+  const [exportingDebug, setExportingDebug] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<{
@@ -93,6 +95,25 @@ export function SettingsTab() {
     }
   };
 
+  const handleExportDebugLog = async () => {
+    setExportingDebug(true);
+    try {
+      const delivered = await hostBridge.exportDebugLog({
+        connections,
+        activeConnectionId: activeConn?.id,
+        version: displayVersion,
+        preferences,
+      });
+      if (delivered) {
+        showToast('已导出脱敏调试记录');
+      }
+    } catch (err) {
+      showToast(formatHostError(err, '导出调试记录失败'), true);
+    } finally {
+      setExportingDebug(false);
+    }
+  };
+
   const handleCheckUpdate = async () => {
     setCheckingUpdate(true);
     try {
@@ -125,7 +146,7 @@ export function SettingsTab() {
     }
   };
 
-  const displayVersion = typeof version === 'string' && version ? version : '1.0.4';
+  const displayVersion = typeof version === 'string' && version ? version : '1.0.5';
   const safeFontScaleIndex = Math.min(4, Math.max(0, Math.round(preferences.fontScaleIndex ?? 2)));
 
   return (
@@ -350,6 +371,26 @@ export function SettingsTab() {
               <ChevronRightIcon size={16} style={{ color: 'var(--apple-label-tertiary)' }} />
             </button>
 
+            <button
+              type="button"
+              className="inset-row has-icon"
+              disabled={exportingDebug}
+              onClick={() => void handleExportDebugLog()}
+            >
+              <span className="inset-row-icon" style={{ background: 'var(--apple-orange)' }}>
+                <DiagnosticIcon size={16} />
+              </span>
+              <div className="inset-row-body">
+                <div className="inset-row-title">
+                  {exportingDebug ? '正在打包调试记录…' : '导出调试记录'}
+                </div>
+                <div className="inset-row-subtitle">
+                  包含报错日志与不含密钥的模型配置，不含对话、预设与世界书
+                </div>
+              </div>
+              <ChevronRightIcon size={16} style={{ color: 'var(--apple-label-tertiary)' }} />
+            </button>
+
             <div className="inset-row static has-icon">
               <span className="inset-row-icon" style={{ background: 'var(--apple-gray)' }}>
                 <ShieldIcon size={16} />
@@ -362,6 +403,9 @@ export function SettingsTab() {
               </div>
               <span className="inset-row-value tabular-nums">v{displayVersion}</span>
             </div>
+          </div>
+          <div className="inset-section-footer">
+            调试记录会自动剔除对话内容、预设、世界书、人设及所有通行密钥，仅保留脱敏日志与模型连接参数用于排查报错。
           </div>
         </div>
       </div>

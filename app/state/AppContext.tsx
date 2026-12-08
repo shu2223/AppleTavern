@@ -10,6 +10,7 @@ import {
   type SetStateAction,
 } from 'react';
 import { formatHostError, hostBridge } from '../bridge/hostBridge.ts';
+import { installGlobalDebugLogHandlers, recordDebugLog } from '../bridge/debugLog.ts';
 import { parseImportedPresetJson } from '../domain/nativeCodecs.ts';
 import type {
   AppPreferences,
@@ -76,6 +77,7 @@ interface AppContextValue {
   deleteConnection: (id: string) => Promise<void>;
   refreshAll: () => Promise<void>;
   showToast: (message: string, isError?: boolean) => void;
+  dismissToast: () => void;
   toast: ToastState | null;
 }
 
@@ -83,7 +85,7 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
-  const [version, setVersion] = useState('1.0.4');
+  const [version, setVersion] = useState('1.0.5');
   const [activeTab, setActiveTab] = useState<RootTab>('chats');
   const [preferences, setPreferences] = useState<AppPreferences>(DEFAULT_APP_PREFERENCES);
   const [characters, setCharacters] = useState<CharacterCard[]>([]);
@@ -104,7 +106,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const toastTimerRef = useRef<number | null>(null);
   const notificationPermissionCheckedRef = useRef(false);
 
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast(null);
+  }, []);
+
   const showToast = useCallback((message: string, isError = false) => {
+    if (isError) {
+      recordDebugLog('error', 'ui.toast', message);
+    }
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
     }
@@ -112,10 +125,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     toastTimerRef.current = window.setTimeout(() => {
       toastTimerRef.current = null;
       setToast(null);
-    }, 2800);
+    }, isError ? 5500 : 2800);
   }, []);
 
   useEffect(() => {
+    installGlobalDebugLogHandlers();
     return () => {
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
@@ -550,6 +564,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         deleteConnection,
         refreshAll,
         showToast,
+        dismissToast,
         toast,
       }}
     >

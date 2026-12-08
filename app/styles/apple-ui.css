@@ -1362,6 +1362,13 @@ select {
 
 .apple-toast.error {
   color: var(--apple-red);
+  border-radius: 16px;
+  line-height: 1.45;
+  text-align: left;
+  word-break: break-word;
+  max-width: min(420px, calc(100vw - 28px));
+  padding: 11px 16px;
+  user-select: text;
 }
 
 /* Native Workbench Controls */

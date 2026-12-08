@@ -5,7 +5,9 @@ use chrono::TimeZone;
 use serde::Serialize;
 use tauri::AppHandle;
 
-use crate::infrastructure::logging::dev_bundle::{DevLogBundleInput, export_dev_log_bundle};
+use crate::infrastructure::logging::dev_bundle::{
+    DevBundleFrontendEntry, DevLogBundleInput, export_dev_log_bundle,
+};
 use crate::infrastructure::logging::devtools::{BackendLogEntry, BackendLogStore};
 use crate::infrastructure::logging::llm_api_logs::{self, LlmApiLogStore};
 use crate::infrastructure::paths::RuntimePaths;
@@ -95,10 +97,7 @@ impl DevObservabilityHub {
                 .as_str()
                 .to_string(),
             arch: std::env::consts::ARCH.to_string(),
-            runtime_paths: DevLogBundleRuntimePaths {
-                data_root: self.runtime_paths.data_root.to_string_lossy().to_string(),
-                log_root: self.runtime_paths.log_root.to_string_lossy().to_string(),
-            },
+            runtime_mode: self.runtime_paths.mode.as_str().to_string(),
             version,
         };
 
@@ -106,7 +105,6 @@ impl DevObservabilityHub {
             DomainError::InternalError(format!("Failed to serialize dev bundle metadata: {error}"))
         })?;
 
-        let frontend_logs_jsonl = format_frontend_jsonl(&frontend_entries)?;
         let backend_logs_tail_text = format_backend_tail(&backend_tail);
         let readme_text = bundle_readme();
 
@@ -115,13 +113,23 @@ impl DevObservabilityHub {
         let runtime_paths = self.runtime_paths.clone();
 
         let result = tauri::async_runtime::spawn_blocking(move || {
+            let frontend_entries = frontend_entries
+                .into_iter()
+                .map(|entry| DevBundleFrontendEntry {
+                    id: entry.id,
+                    timestamp_ms: entry.timestamp_ms,
+                    level: entry.level,
+                    message: entry.message,
+                    target: entry.target,
+                })
+                .collect();
             export_dev_log_bundle(
                 output_path,
                 &runtime_paths,
                 DevLogBundleInput {
                     meta_json,
                     readme_text,
-                    frontend_logs_jsonl,
+                    frontend_entries,
                     backend_logs_tail_text,
                 },
             )
@@ -158,15 +166,8 @@ struct DevLogBundleMeta {
     exported_at: String,
     os: String,
     arch: String,
-    runtime_paths: DevLogBundleRuntimePaths,
+    runtime_mode: String,
     version: DevBundleVersionDto,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct DevLogBundleRuntimePaths {
-    data_root: String,
-    log_root: String,
 }
 
 fn backend_log_entry_dto(entry: BackendLogEntry) -> BackendLogEntryDto {
@@ -202,30 +203,15 @@ fn format_backend_tail(entries: &[BackendLogEntryDto]) -> String {
     out
 }
 
-fn format_frontend_jsonl(entries: &[FrontendLogEntrySnapshotDto]) -> Result<String, DomainError> {
-    let mut out = String::new();
-
-    for entry in entries {
-        let line = serde_json::to_string(entry).map_err(|error| {
-            DomainError::InternalError(format!("Failed to serialize frontend log entry: {error}"))
-        })?;
-        out.push_str(&line);
-        out.push('\n');
-    }
-
-    Ok(out)
-}
-
 fn bundle_readme() -> String {
     [
-        "TauriTavern dev bundle (for bug reports)",
+        "AppleTavern 隐私脱敏调试包 (Privacy-Safe Debug Bundle)",
         "",
-        "- frontend/logs.jsonl: preview only (truncated/summarized).",
-        "- backend/*.log: full backend file logs (may include forwarded frontend logs).",
-        "- llm-api/*: LLM API request/response raw logs (may contain prompts/responses); recorded request headers are removed.",
-        "- settings/*: app settings snapshot; secrets, credential-like values and URL user info are removed.",
-        "",
-        "Review files before sharing.",
+        "- meta.json: 应用版本、系统平台、架构与运行模式。",
+        "- llm-config/summary.json: 大模型连接配置摘要（包含服务商、模型名、脱敏接入地址与代理设置；不含通行密钥、预设、世界书、人设或对话内容）。",
+        "- frontend/logs.jsonl: 脱敏后的界面报错（含红字提示）、调用失败与关键运行事件。",
+        "- backend/tail.txt 与 backend/tauritavern.log*: 脱敏后的底层运行日志（已剔除用户目录、角色名、对话名、预设/世界书名称与各类密钥）。",
+        "- llm-api/llm-api-index.json 与 llm-api/*.meta.json: 仅包含大模型请求元数据（耗时、状态、模型、脱敏地址与错误摘要）；不包含任何请求正文、回复正文与请求头。",
         "",
     ]
     .join("\n")

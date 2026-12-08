@@ -27,12 +27,18 @@ import type {
   IosPolicyCapabilities,
   ModelConnectionProfile,
   PersonaItem,
+  ProviderModelCandidate,
   ProviderSourceId,
   ThemeMode,
   WorldBook,
 } from '../domain/types.ts';
 import { DEFAULT_APP_PREFERENCES } from '../domain/types.ts';
 import { previewBridge } from './browserPreviewBridge.ts';
+import {
+  getDebugLogEntries,
+  recordDebugLog,
+  sanitizeDiagnosticText,
+} from './debugLog.ts';
 
 declare global {
   interface Window {
@@ -52,20 +58,96 @@ export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && typeof window.__TAURI__?.core?.invoke === 'function';
 }
 
+function formatUpstreamFailure(raw: Record<string, unknown>): string | null {
+  const code = typeof raw.code === 'string' ? raw.code : '';
+  if (!code) return null;
+
+  let base: string;
+  switch (code) {
+    case 'network.timeout':
+      base = '请求超时，目标服务未在规定时间内响应';
+      break;
+    case 'network.connect_failed':
+      base = '无法连接到目标服务，请检查网络或接入地址';
+      break;
+    case 'network.proxy_failed':
+      base = '代理连接失败，请检查代理配置';
+      break;
+    case 'network.dns_failed':
+      base = '无法解析目标服务域名，请检查接入地址或网络';
+      break;
+    case 'network.tls_failed':
+      base = '无法建立安全连接（证书或网络环境异常）';
+      break;
+    case 'network.body_interrupted':
+      base = '响应传输中途中断，请重试';
+      break;
+    case 'network.redirect_rejected':
+      base = '目标地址重定向被拒绝';
+      break;
+    case 'network.request_failed':
+      base = '网络请求失败';
+      break;
+    default:
+      base = '上游服务请求失败';
+      break;
+  }
+
+  const endpoint = typeof raw.endpoint === 'string' ? raw.endpoint.trim() : '';
+  return endpoint ? `${base} (${endpoint})` : base;
+}
+
+const COMMAND_ERROR_VARIANTS = [
+  'BadRequest',
+  'Unauthorized',
+  'Forbidden',
+  'NotFound',
+  'Conflict',
+  'Cancelled',
+  'TooManyRequests',
+  'InternalServerError',
+] as const;
+
 export function formatHostError(err: unknown, fallback: string): string {
   if (err instanceof Error && err.message.trim()) {
     return err.message.trim();
   }
   if (typeof err === 'string' && err.trim()) {
-    return err.trim();
+    const trimmed = err.trim();
+    if (trimmed === 'Endpoint authorization cancelled by user') {
+      return '已取消自定义接入地址的连接授权';
+    }
+    return trimmed;
   }
   if (err && typeof err === 'object') {
     const rec = err as Record<string, unknown>;
+    if (rec.UpstreamFailure && typeof rec.UpstreamFailure === 'object') {
+      const formatted = formatUpstreamFailure(rec.UpstreamFailure as Record<string, unknown>);
+      if (formatted) return formatted;
+    }
+    if (typeof rec.code === 'string' && typeof rec.message_key === 'string') {
+      const formatted = formatUpstreamFailure(rec);
+      if (formatted) return formatted;
+    }
+    for (const variant of COMMAND_ERROR_VARIANTS) {
+      const inner = rec[variant];
+      if (typeof inner === 'string' && inner.trim()) {
+        return formatHostError(inner, fallback);
+      }
+      if (inner && typeof inner === 'object') {
+        const nested = formatHostError(inner, '');
+        if (nested) return nested;
+      }
+    }
     if (typeof rec.message === 'string' && rec.message.trim()) {
       return rec.message.trim();
     }
     if (typeof rec.error === 'string' && rec.error.trim()) {
       return rec.error.trim();
+    }
+    if (rec.error && typeof rec.error === 'object') {
+      const nested = formatHostError(rec.error, '');
+      if (nested) return nested;
     }
   }
   return fallback;
@@ -80,7 +162,14 @@ async function invoke<T = unknown>(
   if (!fn) {
     throw new Error('原生应用底层通道尚未就绪');
   }
-  return fn<T>(cmd, args, options);
+  try {
+    return await fn<T>(cmd, args, options);
+  } catch (err) {
+    if (cmd !== 'devlog_append_frontend_logs') {
+      recordDebugLog('error', 'ipc.invoke', `${cmd} failed: ${formatHostError(err, 'unknown error')}`);
+    }
+    throw err;
+  }
 }
 
 const PREFS_SETTINGS_KEY = 'apple_tavern_preferences';
@@ -93,6 +182,7 @@ export const PROVIDER_SECRET_KEYS: Record<ProviderSourceId, string> = {
   makersuite: 'api_key_makersuite',
   openrouter: 'api_key_openrouter',
   deepseek: 'api_key_deepseek',
+  nanogpt: 'api_key_nanogpt',
   custom: 'api_key_custom',
 };
 
@@ -106,11 +196,58 @@ export function defaultModelForSource(source: ProviderSourceId): string {
       return 'openai/gpt-4o-mini';
     case 'deepseek':
       return 'deepseek-chat';
+    case 'nanogpt':
+      return 'deepseek/deepseek-v3.2';
     case 'openai':
     case 'custom':
     default:
       return 'gpt-4o-mini';
   }
+}
+
+export function extractProviderModels(raw: unknown): ProviderModelCandidate[] {
+  let list: unknown[] = [];
+  if (Array.isArray(raw)) {
+    list = raw;
+  } else if (raw && typeof raw === 'object') {
+    const rec = raw as Record<string, unknown>;
+    if (Array.isArray(rec.data)) {
+      list = rec.data;
+    } else if (Array.isArray(rec.models)) {
+      list = rec.models;
+    }
+  }
+
+  const seen = new Set<string>();
+  const out: ProviderModelCandidate[] = [];
+
+  for (const item of list) {
+    let id = '';
+    let label: string | undefined;
+
+    if (typeof item === 'string') {
+      id = item.trim();
+    } else if (item && typeof item === 'object') {
+      const rec = item as Record<string, unknown>;
+      const rawId = typeof rec.id === 'string' ? rec.id.trim() : '';
+      const rawName = typeof rec.name === 'string' ? rec.name.trim() : '';
+      id = rawId || (rawName ? rawName.replace(/^models\//, '') : '');
+      const displayName =
+        (typeof rec.display_name === 'string' && rec.display_name.trim()) ||
+        (typeof rec.displayName === 'string' && rec.displayName.trim()) ||
+        (rawName && rawName !== id && rawName !== `models/${id}` ? rawName : '');
+      if (displayName && displayName !== id) {
+        label = displayName;
+      }
+    }
+
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(label ? { id, label } : { id });
+  }
+
+  out.sort((a, b) => a.id.localeCompare(b.id, undefined, { sensitivity: 'base' }));
+  return out;
 }
 
 export function normalizeCharacterStem(characterId: string): string {
@@ -170,7 +307,7 @@ export function extractClientVersion(raw: unknown): string {
       return rec.pkgVersion.trim();
     }
   }
-  return '1.0.4';
+  return '1.0.5';
 }
 
 async function commitBytes(
@@ -680,7 +817,7 @@ export const hostBridge = {
         characters?: RawCharacterDto[];
       }>('get_bootstrap_metadata'),
       invoke<RawCharacterDto[]>('get_all_characters', { shallow: false }).catch(() => null),
-      invoke<unknown>('get_client_version').catch(() => '1.0.4'),
+      invoke<unknown>('get_client_version').catch(() => '1.0.5'),
       loadSettingsEnvelope(),
       invoke<string[]>('list_presets', { apiId: 'openai' }).catch((): string[] => []),
       invoke<unknown>('list_world_info').catch((): unknown => []),
@@ -895,7 +1032,14 @@ export const hostBridge = {
     );
 
     const policy: IosPolicyCapabilities = {
-      availableSources: bootstrap.available_chat_completion_sources ?? ['openai', 'claude', 'makersuite'],
+      availableSources: bootstrap.available_chat_completion_sources ?? [
+        'openai',
+        'claude',
+        'makersuite',
+        'openrouter',
+        'deepseek',
+        'nanogpt',
+      ],
       allowEndpointOverrides: Boolean(bootstrap.ios_policy?.capabilities?.llm?.endpoint_overrides ?? true),
       allowExternalImport: Boolean(bootstrap.ios_policy?.capabilities?.content?.external_import ?? true),
     };
@@ -1392,8 +1536,10 @@ export const hostBridge = {
   async testConnection(
     conn: ModelConnectionProfile,
     apiKeyPlain?: string,
-  ): Promise<{ secretId?: string; secretKey?: string }> {
-    if (!isTauriRuntime()) return {};
+  ): Promise<{ secretId?: string; secretKey?: string; models: ProviderModelCandidate[] }> {
+    if (!isTauriRuntime()) {
+      return { models: previewBridge.getSampleModels(conn.source) };
+    }
 
     const trimmedCustomUrl = conn.customUrl?.trim() ?? '';
     if (conn.source === 'custom' && !trimmedCustomUrl) {
@@ -1415,18 +1561,38 @@ export const hostBridge = {
       secretKey = savedSecret.secretKey;
     }
 
-    await invoke('get_chat_completions_status', {
-      dto: {
-        chat_completion_source: conn.source,
-        custom_api_format: conn.source === 'custom' ? 'openai_compat' : '',
-        custom_url: conn.source === 'custom' ? trimmedCustomUrl : '',
-        secret_id: secretId ?? null,
-        bypass_status_check: false,
-      },
-      locale: 'zh-CN',
-    });
+    recordDebugLog(
+      'info',
+      'llm.test',
+      `start source=${conn.source} model=${conn.model} customUrl=${Boolean(trimmedCustomUrl)} hasSecret=${Boolean(secretId)}`,
+    );
 
-    return { secretId, secretKey };
+    try {
+      const statusRaw = await invoke<unknown>('get_chat_completions_status', {
+        dto: {
+          chat_completion_source: conn.source,
+          custom_api_format: conn.source === 'custom' ? 'openai_compat' : '',
+          custom_url: conn.source === 'custom' ? trimmedCustomUrl : '',
+          secret_id: secretId ?? null,
+          bypass_status_check: false,
+        },
+        locale: 'zh-CN',
+      });
+      const models = extractProviderModels(statusRaw);
+      recordDebugLog(
+        'info',
+        'llm.test',
+        `ok source=${conn.source} model=${conn.model} models=${models.length}`,
+      );
+      return { secretId, secretKey, models };
+    } catch (err) {
+      recordDebugLog(
+        'error',
+        'llm.test',
+        `failed source=${conn.source} model=${conn.model} error=${formatHostError(err, 'unknown')}`,
+      );
+      throw err;
+    }
   },
 
   async streamReply(params: {
@@ -1465,6 +1631,12 @@ export const hostBridge = {
         messages: params.messages,
       });
 
+      recordDebugLog(
+        'info',
+        'llm.stream',
+        `start source=${conn.source} model=${conn.model} stream=${params.preset.stream} messages=${wireMessages.length} customUrl=${Boolean(conn.customUrl)} hasSecret=${Boolean(conn.secretId)}`,
+      );
+
       const dto = buildChatCompletionRequestDto({
         connection: conn,
         preset: params.preset,
@@ -1501,6 +1673,7 @@ export const hostBridge = {
             seq: number;
             data?: string;
             message?: string;
+            details?: Record<string, unknown>;
           }>;
           status: 'running' | 'done' | 'error' | 'cancelled';
         }>('read_generation_stream', { streamId, afterSeq });
@@ -1514,7 +1687,15 @@ export const hostBridge = {
               params.onDelta(fullText);
             }
           } else if (ev.type === 'error') {
-            throw new Error(ev.message || '大模型返回异常');
+            const detail = ev.details
+              ? formatHostError({ UpstreamFailure: ev.details }, '')
+              : '';
+            const rawMsg = ev.message?.trim() ?? '';
+            const finalMsg =
+              detail && (!rawMsg || rawMsg.startsWith('Could not ') || rawMsg.startsWith('The request ') || rawMsg.startsWith('Network '))
+                ? detail
+                : rawMsg || detail || '大模型返回异常';
+            throw new Error(finalMsg);
           }
         }
 
@@ -1534,6 +1715,15 @@ export const hostBridge = {
 
       await invoke('close_generation_stream', { streamId }).catch(() => {});
       return { streamId, fullText, cancelled };
+    } catch (err) {
+      if (isTauriRuntime()) {
+        recordDebugLog(
+          'error',
+          'llm.stream',
+          `failed source=${params.connection?.source ?? 'none'} model=${params.connection?.model ?? 'none'} error=${formatHostError(err, 'unknown')}`,
+        );
+      }
+      throw err;
     } finally {
       activeStreams.delete(streamId);
     }
@@ -1637,9 +1827,9 @@ export const hostBridge = {
     if (!isTauriRuntime()) {
       return {
         hasUpdate: false,
-        currentVersion: '1.0.4',
-        latestVersion: '1.0.4',
-        releaseName: '苹果酒馆 v1.0.4',
+        currentVersion: '1.0.5',
+        latestVersion: '1.0.5',
+        releaseName: '苹果酒馆 v1.0.5',
         releaseNotes: '当前为预览模式，正式包内会直接连接发布仓库拉取最新苹果安装包。',
         htmlUrl: 'https://github.com/shu2223/AppleTavern/releases/latest',
       };
@@ -1692,5 +1882,59 @@ export const hostBridge = {
         wallpaper: null,
       },
     }).catch(() => {});
+  },
+
+  async exportDebugLog(context?: {
+    connections?: ModelConnectionProfile[];
+    activeConnectionId?: string;
+    version?: string;
+    preferences?: AppPreferences;
+  }): Promise<boolean> {
+    if (isTauriRuntime()) {
+      const res = await invoke<{ delivered?: boolean } | null>('devlog_export_bundle', {
+        frontendEntries: getDebugLogEntries(),
+      });
+      return Boolean(res?.delivered);
+    }
+
+    const activeId =
+      context?.activeConnectionId ||
+      context?.preferences?.activeConnectionId ||
+      context?.connections?.find((c) => c.isActive)?.id ||
+      null;
+    const summary = {
+      meta: {
+        exportedAt: new Date().toISOString(),
+        mode: 'browser-preview',
+        version: context?.version ?? '1.0.5',
+      },
+      llmConfig: {
+        activeConnectionId: activeId,
+        connectionModels: context?.preferences?.connectionModels ?? {},
+        connections: (context?.connections ?? []).map((conn) => ({
+          id: conn.id,
+          displayName: sanitizeDiagnosticText(conn.name),
+          isActive: conn.id === activeId,
+          source: conn.source,
+          model: conn.model,
+          baseUrl: conn.customUrl ? sanitizeDiagnosticText(conn.customUrl) : undefined,
+          hasSecret: Boolean(conn.secretId),
+          secretKey: conn.secretKey ?? undefined,
+        })),
+        appPreferences: context?.preferences
+          ? {
+              theme: context.preferences.theme,
+              fontScaleIndex: context.preferences.fontScaleIndex,
+              notifyOnBackgroundDone: context.preferences.notifyOnBackgroundDone,
+            }
+          : undefined,
+      },
+      frontendLogs: getDebugLogEntries(),
+    };
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    return triggerBrowserDownload(
+      `appletavern-debug-preview-${stamp}.json`,
+      JSON.stringify(summary, null, 2),
+    );
   },
 };

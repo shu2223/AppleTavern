@@ -36,6 +36,16 @@ pub enum RuntimeMode {
     Portable,
 }
 
+impl RuntimeMode {
+    pub(crate) fn as_str(&self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            #[cfg(desktop)]
+            Self::Portable => "portable",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct RuntimePaths {
     pub mode: RuntimeMode,

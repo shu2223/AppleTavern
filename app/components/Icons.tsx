@@ -273,3 +273,13 @@ export function ChevronDownIcon(props: IconProps) {
     </Svg>
   );
 }
+
+export function DiagnosticIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M14 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7z" />
+      <path d="M14 2v5h5" />
+      <path d="M8 14h2l1.5-3 2 6 1.5-3H17" />
+    </Svg>
+  );
+}
