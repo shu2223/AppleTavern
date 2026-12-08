@@ -252,6 +252,63 @@ impl FileContentRepository {
         Self::write_content_log(&log_path, &content_log).await
     }
 
+    async fn remove_legacy_default_seraphina(&self, user_dir: &Path) -> Result<(), DomainError> {
+        const LEGACY_SERAPHINA_CLEANUP_MARKER: &str = "__removed_legacy_seraphina_v1_0_6";
+
+        let log_path = self.content_log_path(ContentScope::User, user_dir);
+        let mut content_log = Self::read_content_log(&log_path).await?;
+        if content_log
+            .iter()
+            .any(|entry| entry == LEGACY_SERAPHINA_CLEANUP_MARKER)
+        {
+            return Ok(());
+        }
+
+        if content_log
+            .iter()
+            .any(|entry| entry == "default_Seraphina.png")
+        {
+            let legacy_card = user_dir.join("characters").join("default_Seraphina.png");
+            match fs::remove_file(&legacy_card).await {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(DomainError::InternalError(format!(
+                        "Failed to remove legacy default character {:?}: {}",
+                        legacy_card, error
+                    )));
+                }
+            }
+
+            let legacy_sprites = user_dir.join("characters").join("Seraphina");
+            match fs::remove_dir_all(&legacy_sprites).await {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(DomainError::InternalError(format!(
+                        "Failed to remove legacy sprites {:?}: {}",
+                        legacy_sprites, error
+                    )));
+                }
+            }
+
+            let legacy_world = user_dir.join("worlds").join("Eldoria.json");
+            match fs::remove_file(&legacy_world).await {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(DomainError::InternalError(format!(
+                        "Failed to remove legacy world {:?}: {}",
+                        legacy_world, error
+                    )));
+                }
+            }
+        }
+
+        content_log.push(LEGACY_SERAPHINA_CLEANUP_MARKER.to_string());
+        Self::write_content_log(&log_path, &content_log).await
+    }
+
     async fn content_log_contains_any(
         &self,
         scope: ContentScope,
@@ -291,6 +348,7 @@ impl ContentRepository for FileContentRepository {
             .await?;
         self.seed_content_scope(ContentScope::User, &content_items, &user_dir)
             .await?;
+        self.remove_legacy_default_seraphina(&user_dir).await?;
 
         tracing::info!("Default content synchronized successfully");
         Ok(())
@@ -332,5 +390,62 @@ impl ContentRepository for FileContentRepository {
         );
 
         Ok(has_content)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    struct EmptyResources;
+    impl BundledResources for EmptyResources {
+        fn read_bytes(&self, relative_path: &str) -> Result<Vec<u8>, DomainError> {
+            Err(DomainError::NotFound(relative_path.to_string()))
+        }
+    }
+
+    #[tokio::test]
+    async fn remove_legacy_default_seraphina_runs_once_when_seeded() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().join("data");
+        let user_dir = root.join("default-user");
+        fs::create_dir_all(user_dir.join("characters").join("Seraphina"))
+            .await
+            .unwrap();
+        fs::create_dir_all(user_dir.join("worlds")).await.unwrap();
+        fs::write(user_dir.join("characters").join("default_Seraphina.png"), b"old")
+            .await
+            .unwrap();
+        fs::write(
+            user_dir.join("characters").join("Seraphina").join("neutral.png"),
+            b"sprite",
+        )
+        .await
+        .unwrap();
+        fs::write(user_dir.join("worlds").join("Eldoria.json"), b"{}")
+            .await
+            .unwrap();
+        fs::write(user_dir.join("content.log"), "default_Seraphina.png\n")
+            .await
+            .unwrap();
+
+        let repo = FileContentRepository::new(Arc::new(EmptyResources), root, user_dir.clone());
+        repo.remove_legacy_default_seraphina(&user_dir)
+            .await
+            .unwrap();
+
+        assert!(!user_dir.join("characters").join("default_Seraphina.png").exists());
+        assert!(!user_dir.join("characters").join("Seraphina").exists());
+        assert!(!user_dir.join("worlds").join("Eldoria.json").exists());
+
+        // Calling again after marker is written must not touch any user-restored files
+        fs::write(user_dir.join("characters").join("default_Seraphina.png"), b"manual")
+            .await
+            .unwrap();
+        repo.remove_legacy_default_seraphina(&user_dir)
+            .await
+            .unwrap();
+        assert!(user_dir.join("characters").join("default_Seraphina.png").exists());
     }
 }

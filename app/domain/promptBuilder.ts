@@ -1,3 +1,4 @@
+import { applyPromptRegexScripts } from './messagePipeline.ts';
 import type {
   CharacterCard,
   ChatMessage,
@@ -21,6 +22,83 @@ export interface MacroContextExtra {
   personality?: string;
   scenario?: string;
   original?: string;
+  variables?: Map<string, string>;
+}
+
+function processVariableMacros(
+  text: string,
+  vars: Map<string, string>,
+  mode: 'collect' | 'resolve',
+): string {
+  if (!text || !text.includes('{{')) return text;
+
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    const open = text.indexOf('{{', i);
+    if (open === -1) {
+      out += text.slice(i);
+      break;
+    }
+    out += text.slice(i, open);
+
+    let depth = 1;
+    let j = open + 2;
+    while (j < text.length && depth > 0) {
+      if (text[j] === '{' && text[j + 1] === '{') {
+        depth += 1;
+        j += 2;
+      } else if (text[j] === '}' && text[j + 1] === '}') {
+        depth -= 1;
+        j += 2;
+      } else {
+        j += 1;
+      }
+    }
+
+    if (depth !== 0) {
+      out += text.slice(open);
+      break;
+    }
+
+    const inner = text.slice(open + 2, j - 2);
+    const sep1 = inner.indexOf('::');
+    if (sep1 === -1) {
+      out += text.slice(open, j);
+      i = j;
+      continue;
+    }
+
+    const op = inner.slice(0, sep1).trim().toLowerCase();
+    const rest = inner.slice(sep1 + 2);
+
+    if (mode === 'collect' && (op === 'setvar' || op === 'addvar')) {
+      const sep2 = rest.indexOf('::');
+      if (sep2 !== -1) {
+        const varName = rest.slice(0, sep2).trim();
+        const rawVal = rest.slice(sep2 + 2);
+        if (varName) {
+          if (op === 'setvar') {
+            vars.set(varName, rawVal);
+          } else {
+            vars.set(varName, (vars.get(varName) ?? '') + rawVal);
+          }
+        }
+        i = j;
+        continue;
+      }
+    } else if (mode === 'resolve' && op === 'getvar') {
+      const varName = rest.trim();
+      out += vars.get(varName) ?? '';
+      i = j;
+      continue;
+    }
+
+    out += text.slice(open, j);
+    i = j;
+  }
+
+  return out;
 }
 
 export function substituteMacros(
@@ -37,6 +115,9 @@ export function substituteMacros(
     .replace(/\{\{user\}\}|<USER>/gi, safeUser);
 
   if (extra) {
+    if (extra.variables) {
+      out = processVariableMacros(out, extra.variables, 'resolve');
+    }
     if (extra.persona !== undefined) {
       out = out.replace(/\{\{persona\}\}/gi, extra.persona);
     }
@@ -63,6 +144,7 @@ export interface MatchedWorldEntries {
   beforeExamples: string[];
   afterExamples: string[];
   atDepth: Array<{ depth: number; role: PromptRole; order: number; content: string }>;
+  variables?: Record<string, string>;
 }
 
 function escapeRegExp(str: string): string {
@@ -164,13 +246,14 @@ export function collectMatchedWorldEntries(
   recentMessages: ChatMessage[],
   charName: string,
   userName: string,
-  opts?: { wiFormat?: string; rng?: () => number },
+  opts?: { wiFormat?: string; rng?: () => number; variables?: Map<string, string> },
 ): MatchedWorldEntries {
   const nonSystemMessages = recentMessages.filter((m) => !m.isSystem);
   const wiFormat = opts?.wiFormat || '{0}';
   const rng = opts?.rng ?? Math.random;
+  const vars = opts?.variables ?? new Map<string, string>();
 
-  const hits: Array<{ entry: WorldBookEntry; formatted: string }> = [];
+  const matchedEntries: WorldBookEntry[] = [];
 
   for (const book of worldBooks) {
     if (!book.enabled) continue;
@@ -187,14 +270,30 @@ export function collectMatchedWorldEntries(
         .join('\n');
 
       if (!entryMatchesHaystack(entry, haystack, charName, userName)) continue;
+      matchedEntries.push(entry);
+    }
+  }
 
-      const substituted = substituteMacros(entry.content.trim(), charName, userName);
-      const formatted = wiFormat.includes('{0}')
-        ? wiFormat.replace(/\{0\}/g, substituted)
-        : substituted;
-      if (formatted.trim()) {
-        hits.push({ entry, formatted });
-      }
+  // Pass 1: collect setvar/addvar in descending order (higher order runs first, e.g. clear entries at 207)
+  const descEntries = [...matchedEntries].sort((a, b) => b.order - a.order);
+  const strippedContentByEntry = new Map<WorldBookEntry, string>();
+  for (const entry of descEntries) {
+    const withNames = substituteMacros(entry.content, charName, userName);
+    const stripped = processVariableMacros(withNames, vars, 'collect');
+    strippedContentByEntry.set(entry, stripped);
+  }
+
+  // Pass 2: resolve getvar & format entries in ascending order
+  const hits: Array<{ entry: WorldBookEntry; formatted: string }> = [];
+  for (const entry of matchedEntries) {
+    const baseText = strippedContentByEntry.get(entry) ?? entry.content;
+    const substituted = substituteMacros(baseText.trim(), charName, userName, { variables: vars }).trim();
+    if (!substituted) continue;
+    const formatted = wiFormat.includes('{0}')
+      ? wiFormat.replace(/\{0\}/g, substituted)
+      : substituted;
+    if (formatted.trim()) {
+      hits.push({ entry, formatted });
     }
   }
 
@@ -206,6 +305,7 @@ export function collectMatchedWorldEntries(
     beforeExamples: [],
     afterExamples: [],
     atDepth: [],
+    variables: Object.fromEntries(vars),
   };
 
   for (const { entry, formatted } of hits) {
@@ -293,21 +393,23 @@ export function buildChatCompletionMessages(params: {
   const charName = character.name || '角色';
   const userName = persona?.name || '我';
 
-  const macroExtra: MacroContextExtra = {
-    persona: persona?.description?.trim() ?? '',
-    description: character.description.trim(),
-    personality: character.personality.trim(),
-    scenario: character.scenario.trim(),
-  };
-
   const nonSystemMessages = messages.filter((m) => !m.isSystem);
+  const sharedVars = new Map<string, string>();
   const matchedWorld = collectMatchedWorldEntries(
     worldBooks,
     nonSystemMessages,
     charName,
     userName,
-    { wiFormat: preset.wiFormat },
+    { wiFormat: preset.wiFormat, variables: sharedVars },
   );
+
+  const macroExtra: MacroContextExtra = {
+    persona: persona?.description?.trim() ?? '',
+    description: character.description.trim(),
+    personality: character.personality.trim(),
+    scenario: character.scenario.trim(),
+    variables: sharedVars,
+  };
 
   const charDescText = character.description.trim()
     ? substituteMacros(character.description.trim(), charName, userName, macroExtra)
@@ -472,7 +574,17 @@ export function buildChatCompletionMessages(params: {
   let usedHistoryTokens = 0;
   for (let i = nonSystemMessages.length - 1; i >= 0; i--) {
     const msg = nonSystemMessages[i];
-    const text = substituteMacros(msg.content, charName, userName, macroExtra);
+    const depth = nonSystemMessages.length - 1 - i;
+    const substituted = substituteMacros(msg.content, charName, userName, macroExtra);
+    const text = applyPromptRegexScripts({
+      text: substituted,
+      scripts: character.regexScripts,
+      isUser: msg.isUser,
+      isSystem: msg.isSystem,
+      depth,
+      charName,
+      userName,
+    });
     const wireMsg: CompletionWireMessage =
       msg.isUser && msg.imageDataUrl
         ? {

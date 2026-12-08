@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { formatHostError, hostBridge } from '../bridge/hostBridge.ts';
 import { AppleSwitch, Avatar, DetentSheet } from '../components/ApplePrimitives.tsx';
-import { BranchIcon, CheckIcon, PhotoIcon, PlusIcon, ShareIcon, SlidersIcon } from '../components/Icons.tsx';
+import { BranchIcon, CheckIcon, ChevronRightIcon, PhotoIcon, PlusIcon, ShareIcon, SlidersIcon } from '../components/Icons.tsx';
 import { PresetsSheet } from '../components/PresetsSheet.tsx';
+import { WorldInfoSheet } from '../components/WorldInfoSheet.tsx';
 import { formatTimeShort } from '../domain/chatSerializer.ts';
+import { extractWorldBookQuickVars, updateWorldBookQuickVar } from '../domain/nativeCodecs.ts';
 import type { CharacterCard, ChatSession } from '../domain/types.ts';
 import { useApp } from '../state/AppContext.tsx';
 
@@ -24,9 +26,11 @@ export function ChatControlSheet({
   onSwitchBranch: (branch: ChatSession) => void;
   onNewBranch: () => void;
 }) {
-  const { personas, worldBooks, presets, preferences, showToast } = useApp();
+  const { personas, worldBooks, presets, preferences, saveWorldBook, showToast } = useApp();
   const [branches, setBranches] = useState<ChatSession[]>([]);
   const [presetEditorOpen, setPresetEditorOpen] = useState(false);
+  const [editingWorldBookName, setEditingWorldBookName] = useState<string | null>(null);
+  const [quickVarDrafts, setQuickVarDrafts] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (!open) return;
@@ -50,6 +54,35 @@ export function ChatControlSheet({
       ...(character.linkedWorldBook ? [character.linkedWorldBook] : []),
     ],
   );
+
+  const activeQuickVars = useMemo(() => {
+    const list: Array<{
+      bookName: string;
+      entryUid: string;
+      varName: string;
+      value: string;
+    }> = [];
+    for (const wb of worldBooks) {
+      if (!activeWorldSet.has(wb.name)) continue;
+      for (const qv of extractWorldBookQuickVars(wb)) {
+        list.push({
+          bookName: wb.name,
+          entryUid: qv.entryUid,
+          varName: qv.varName,
+          value: qv.value,
+        });
+      }
+    }
+    return list;
+  }, [worldBooks, session.worldBooks, preferences.enabledWorldBooks, character.linkedWorldBook]);
+
+  useEffect(() => {
+    const next: Record<string, string> = {};
+    for (const qv of activeQuickVars) {
+      next[`${qv.bookName}::${qv.entryUid}::${qv.varName}`] = qv.value;
+    }
+    setQuickVarDrafts(next);
+  }, [activeQuickVars]);
 
   const handlePickWallpaper = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -166,6 +199,59 @@ export function ChatControlSheet({
         </div>
       </div>
 
+      {/* Quick World Settings */}
+      {activeQuickVars.length > 0 && (
+        <div className="inset-section">
+          <div className="inset-section-title">本场世界快捷设定</div>
+          <div className="inset-group">
+            {activeQuickVars.map((qv) => {
+              const key = `${qv.bookName}::${qv.entryUid}::${qv.varName}`;
+              const draft = quickVarDrafts[key] ?? qv.value;
+              const dirty = draft.trim() !== qv.value;
+              return (
+                <div key={key} className="inset-row static">
+                  <div className="inset-row-body">
+                    <label className="apple-field-label">
+                      {qv.varName}（{qv.bookName}）
+                    </label>
+                    <input
+                      type="text"
+                      className="apple-field-input"
+                      value={draft}
+                      onChange={(e) =>
+                        setQuickVarDrafts((prev) => ({ ...prev, [key]: e.target.value }))
+                      }
+                      placeholder={`输入${qv.varName}`}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="apple-btn-plain"
+                    style={{ fontSize: 14, fontWeight: 600, flexShrink: 0 }}
+                    disabled={!dirty || !draft.trim()}
+                    onClick={() => {
+                      const targetBook = worldBooks.find((b) => b.name === qv.bookName);
+                      if (!targetBook) return;
+                      const updated = updateWorldBookQuickVar(
+                        targetBook,
+                        qv.entryUid,
+                        qv.varName,
+                        draft.trim(),
+                      );
+                      void saveWorldBook(updated)
+                        .then(() => showToast(`已更新「${qv.varName}」`))
+                        .catch((err) => showToast(formatHostError(err, '保存失败'), true));
+                    }}
+                  >
+                    保存
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* World Info Switches */}
       {worldBooks.length > 0 && (
         <div className="inset-section">
@@ -175,13 +261,36 @@ export function ChatControlSheet({
               const checked = activeWorldSet.has(wb.name);
               return (
                 <div key={wb.name} className="inset-row static">
-                  <div className="inset-row-body">
-                    <div className="inset-row-title">
-                      {wb.name}
-                      {wb.name === character.linkedWorldBook ? '（角色绑定）' : ''}
+                  <button
+                    type="button"
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      border: 'none',
+                      background: 'transparent',
+                      textAlign: 'left',
+                      padding: 0,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                    }}
+                    onClick={() => setEditingWorldBookName(wb.name)}
+                  >
+                    <div className="inset-row-body">
+                      <div className="inset-row-title">
+                        {wb.name}
+                        {wb.name === character.linkedWorldBook ? '（角色绑定）' : ''}
+                      </div>
+                      <div className="inset-row-subtitle">
+                        {wb.entries.length} 条设定 · 轻点查看与编辑
+                      </div>
                     </div>
-                    <div className="inset-row-subtitle">{wb.entries.length} 条设定</div>
-                  </div>
+                    <ChevronRightIcon
+                      size={16}
+                      style={{ color: 'var(--apple-label-tertiary)', flexShrink: 0 }}
+                    />
+                  </button>
                   <AppleSwitch
                     label={`本场启用 ${wb.name}`}
                     checked={checked}
@@ -277,6 +386,12 @@ export function ChatControlSheet({
         open={presetEditorOpen}
         initialPresetName={activePresetName}
         onClose={() => setPresetEditorOpen(false)}
+      />
+
+      <WorldInfoSheet
+        open={Boolean(editingWorldBookName)}
+        initialBookName={editingWorldBookName}
+        onClose={() => setEditingWorldBookName(null)}
       />
     </DetentSheet>
   );

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { formatHostError, hostBridge } from '../bridge/hostBridge.ts';
+import { AppleDisclosureCard } from '../components/AppleDisclosureCard.tsx';
 import {
   AlertDialog,
   Avatar,
@@ -29,7 +30,7 @@ import {
   editMessageContent,
   forkMessagesUpTo,
 } from '../domain/chatSerializer.ts';
-import { substituteMacros } from '../domain/promptBuilder.ts';
+import { formatMessageForDisplay } from '../domain/messagePipeline.ts';
 import type { ChatMessage, ChatSession } from '../domain/types.ts';
 import { useApp } from '../state/AppContext.tsx';
 
@@ -264,7 +265,19 @@ export function ChatScreen() {
 
       await persistSession({ ...baseSession, messages: finalizedMessages });
       if (typeof document !== 'undefined' && document.hidden && preferences.notifyOnBackgroundDone) {
-        void hostBridge.showSystemNotification(character.name, finalText.slice(0, 80));
+        const notifyText = formatMessageForDisplay({
+          content: finalText,
+          scripts: character.regexScripts,
+          isUser: false,
+          isSystem: false,
+          depth: 0,
+          charName: character.name,
+          userName: persona?.name || session.userName || '我',
+        }).plainText;
+        void hostBridge.showSystemNotification(
+          character.name,
+          (notifyText || finalText).slice(0, 80),
+        );
       }
     } catch (err) {
       if (!mountedRef.current || genId !== generationIdRef.current) return;
@@ -488,7 +501,18 @@ export function ChatScreen() {
       >
         {session.messages.map((msg, idx) => {
           const isLastAssistant = !msg.isUser && idx === session.messages.length - 1;
-          const displayText = substituteMacros(msg.content, character.name, personaName);
+          const depth = session.messages.length - 1 - idx;
+          const isMsgStreaming = streaming && isLastAssistant;
+          const display = formatMessageForDisplay({
+            content: msg.content,
+            scripts: character.regexScripts,
+            isUser: msg.isUser,
+            isSystem: msg.isSystem,
+            depth,
+            charName: character.name,
+            userName: personaName,
+            isStreaming: isMsgStreaming,
+          });
           const totalSwipes = Math.max(1, msg.swipes.length);
 
           return (
@@ -557,8 +581,20 @@ export function ChatScreen() {
                 {msg.imageDataUrl && (
                   <img className="bubble-image" src={msg.imageDataUrl} alt="发送的图片" />
                 )}
-                {displayText ? (
-                  displayText
+                {display.segments.length > 0 ? (
+                  display.segments.map((seg, segIdx) =>
+                    seg.kind === 'disclosure' ? (
+                      <AppleDisclosureCard
+                        key={seg.id}
+                        title={seg.title}
+                        content={seg.content}
+                      />
+                    ) : (
+                      <div key={`t-${segIdx}`} className="bubble-text-segment">
+                        {seg.text}
+                      </div>
+                    ),
+                  )
                 ) : streaming && isLastAssistant ? (
                   <span className="streaming-dots" aria-label="正在输入">
                     <span />
@@ -669,11 +705,18 @@ export function ChatScreen() {
                   label: '复制全文',
                   icon: <CopyIcon size={17} />,
                   onSelect: () => {
-                    const renderedText = substituteMacros(
-                      menuMsg.content,
-                      character.name,
-                      personaName,
-                    );
+                    const menuIdx = session.messages.findIndex((m) => m.id === menuMsg.id);
+                    const menuDepth =
+                      menuIdx >= 0 ? session.messages.length - 1 - menuIdx : 0;
+                    const renderedText = formatMessageForDisplay({
+                      content: menuMsg.content,
+                      scripts: character.regexScripts,
+                      isUser: menuMsg.isUser,
+                      isSystem: menuMsg.isSystem,
+                      depth: menuDepth,
+                      charName: character.name,
+                      userName: personaName,
+                    }).plainText;
                     void hostBridge
                       .copyText(renderedText)
                       .then(() => showToast('已复制全文'))

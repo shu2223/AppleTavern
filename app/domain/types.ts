@@ -1,5 +1,20 @@
 export type ThemeMode = 'system' | 'light' | 'dark';
 
+export interface CharacterRegexScript {
+  id: string;
+  scriptName: string;
+  findRegex: string;
+  replaceString: string;
+  trimStrings: string[];
+  placement: number[]; // 1 = user input, 2 = AI output
+  disabled: boolean;
+  markdownOnly: boolean;
+  promptOnly: boolean;
+  minDepth: number | null;
+  maxDepth: number | null;
+  substituteRegex: number; // 0 = none, 1 = raw, 2 = escaped
+}
+
 export interface CharacterCard {
   id: string; // character storage stem without .png e.g. "Seraphina"
   name: string;
@@ -17,6 +32,7 @@ export interface CharacterCard {
   avatarUrl: string;
   dateLastChat: number;
   rawCardJson?: string;
+  regexScripts?: CharacterRegexScript[];
 }
 
 export interface CharacterLorebookDecision {

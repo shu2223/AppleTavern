@@ -3,12 +3,18 @@ import test from 'node:test';
 import {
   createDefaultDialoguePreset,
   createDefaultWorldBookEntry,
+  extractWorldBookQuickVars,
   parseImportedPresetJson,
   parsePresetFromRaw,
   parseWorldBookJson,
   serializePresetToRaw,
   serializeWorldBookPayload,
+  updateWorldBookQuickVar,
 } from './nativeCodecs.ts';
+import {
+  applyPromptRegexScripts,
+  formatMessageForDisplay,
+} from './messagePipeline.ts';
 import {
   buildChatCompletionMessages,
   collectMatchedWorldEntries,
@@ -19,6 +25,7 @@ import {
 } from './promptBuilder.ts';
 import type {
   CharacterCard,
+  CharacterRegexScript,
   ChatMessage,
   DialoguePreset,
   PersonaItem,
@@ -391,4 +398,201 @@ test('extractTextDeltaFromStreamChunk and extractTextFromCompletionResponse pars
     extractTextFromCompletionResponse({ candidates: [{ content: { parts: [{ text: '双子星' }] } }] }),
     '双子星',
   );
+});
+
+test('worldbook setvar/addvar/getvar resolves across entries in descending order and omits declaration-only entries', () => {
+  const books: WorldBook[] = [
+    {
+      name: '联动设定',
+      enabled: true,
+      entries: [
+        {
+          ...createDefaultWorldBookEntry('clear'),
+          constant: true,
+          order: 207,
+          position: 0,
+          content: '{{setvar::作品名::}}',
+        },
+        {
+          ...createDefaultWorldBookEntry('main-work'),
+          constant: true,
+          order: 7,
+          position: 1,
+          content: '{{setvar::作品名::现实世界}}',
+        },
+        {
+          ...createDefaultWorldBookEntry('extra-note'),
+          constant: true,
+          order: 6,
+          position: 1,
+          content: '{{addvar::作品名::（现代日常）}}',
+        },
+        {
+          ...createDefaultWorldBookEntry('consumer'),
+          constant: true,
+          order: 10,
+          position: 1,
+          content: '当前世界：{{getvar::作品名}}，主角：{{user}}',
+        },
+      ],
+    },
+  ];
+
+  const grouped = collectMatchedWorldEntries(books, [], '林深', '阿宁');
+  assert.deepEqual(grouped.beforeChar, []);
+  assert.deepEqual(grouped.afterChar, ['当前世界：现实世界（现代日常），主角：阿宁']);
+  assert.equal(grouped.variables?.['作品名'], '现实世界（现代日常）');
+});
+
+test('extractWorldBookQuickVars and updateWorldBookQuickVar handle single-line variables cleanly', () => {
+  const book: WorldBook = {
+    name: '测试世界书',
+    enabled: true,
+    entries: [
+      {
+        ...createDefaultWorldBookEntry('clear'),
+        constant: true,
+        content: '{{setvar::combat_driver::}}',
+      },
+      {
+        ...createDefaultWorldBookEntry('multi'),
+        constant: true,
+        content: '{{setvar::status_format::\n第一行\n第二行\n}}',
+      },
+      {
+        ...createDefaultWorldBookEntry('work'),
+        comment: 'MAIN—作品名',
+        constant: true,
+        content: '{{setvar::作品名::《漫威电影宇宙》}}\n{{setvar::Event数量::12}}',
+      },
+    ],
+  };
+
+  const vars = extractWorldBookQuickVars(book);
+  assert.deepEqual(
+    vars.map((v) => ({ varName: v.varName, value: v.value })),
+    [
+      { varName: '作品名', value: '《漫威电影宇宙》' },
+      { varName: 'Event数量', value: '12' },
+    ],
+  );
+
+  const updated = updateWorldBookQuickVar(book, 'work', '作品名', '现实世界');
+  assert.match(updated.entries[2].content, /\{\{setvar::作品名::现实世界\}\}/);
+  assert.match(updated.entries[2].content, /\{\{setvar::Event数量::12\}\}/);
+});
+
+test('formatMessageForDisplay hides checks, folds disclosure blocks cleanly, and applies prompt pruning by depth', () => {
+  const scripts: CharacterRegexScript[] = [
+    {
+      id: 'timeline',
+      scriptName: '时间线引擎_PC大字体',
+      findRegex: '/<timeline_engine>\\s*([\\s\\S]*?)\\s*<\\/timeline_engine>\\s*/gi',
+      replaceString: '<style>.x{color:red}</style><details><summary>⏳时间线引擎</summary><div>$1</div></details>',
+      trimStrings: [],
+      placement: [2],
+      disabled: false,
+      markdownOnly: true,
+      promptOnly: false,
+      minDepth: null,
+      maxDepth: 5,
+      substituteRegex: 0,
+    },
+    {
+      id: 'hide-check',
+      scriptName: '隐藏<appearance_check>',
+      findRegex: '/<appearance_check>\\s*([\\s\\S]*?)\\s*<\\/appearance_check>\\s*/gi',
+      replaceString: '',
+      trimStrings: [],
+      placement: [2],
+      disabled: false,
+      markdownOnly: true,
+      promptOnly: false,
+      minDepth: null,
+      maxDepth: null,
+      substituteRegex: 0,
+    },
+    {
+      id: 'prune-timeline',
+      scriptName: '不发送远层<timeline_engine>',
+      findRegex: '/<timeline_engine>\\s*([\\s\\S]*?)\\s*<\\/timeline_engine>\\s*/gi',
+      replaceString: '',
+      trimStrings: [],
+      placement: [2],
+      disabled: false,
+      markdownOnly: false,
+      promptOnly: true,
+      minDepth: 3,
+      maxDepth: null,
+      substituteRegex: 0,
+    },
+  ];
+
+  const rawReply =
+    '<story_scene>\n<timeline_engine>时间坐标：2026年12月</timeline_engine>\n咖啡店门铃轻响。\n<appearance_check>发色：黑色</appearance_check>\n</story_scene>';
+
+  // Recent message (depth 0): hides appearance_check, folds timeline_engine into clean Apple disclosure
+  const recent = formatMessageForDisplay({
+    content: rawReply,
+    scripts,
+    isUser: false,
+    isSystem: false,
+    depth: 0,
+    charName: '露娜',
+    userName: '林深',
+  });
+  assert.deepEqual(recent.segments, [
+    { kind: 'disclosure', id: '\uE000DISC_0\uE001', title: '时间线引擎', content: '时间坐标：2026年12月' },
+    { kind: 'text', text: '咖啡店门铃轻响。' },
+  ]);
+  assert.equal(recent.plainText, '咖啡店门铃轻响。');
+
+  // Older message past maxDepth (depth 8): still folds instead of leaking raw tags
+  const older = formatMessageForDisplay({
+    content: rawReply,
+    scripts,
+    isUser: false,
+    isSystem: false,
+    depth: 8,
+    charName: '露娜',
+    userName: '林深',
+  });
+  assert.equal(older.segments[0].kind, 'disclosure');
+  assert.equal(older.plainText, '咖啡店门铃轻响。');
+
+  // Streaming mid-reply with unclosed hidden tag: never leaks partial hidden block
+  const streaming = formatMessageForDisplay({
+    content: '咖啡店门铃轻响。\n<appearance_check>发色：未完',
+    scripts,
+    isUser: false,
+    isSystem: false,
+    depth: 0,
+    charName: '露娜',
+    userName: '林深',
+    isStreaming: true,
+  });
+  assert.equal(streaming.plainText, '咖啡店门铃轻响。');
+
+  // Prompt pruning respects minDepth=3
+  const keptAtDepth1 = applyPromptRegexScripts({
+    text: rawReply,
+    scripts,
+    isUser: false,
+    isSystem: false,
+    depth: 1,
+    charName: '露娜',
+    userName: '林深',
+  });
+  assert.match(keptAtDepth1, /<timeline_engine>/);
+
+  const prunedAtDepth4 = applyPromptRegexScripts({
+    text: rawReply,
+    scripts,
+    isUser: false,
+    isSystem: false,
+    depth: 4,
+    charName: '露娜',
+    userName: '林深',
+  });
+  assert.equal(prunedAtDepth4.includes('<timeline_engine>'), false);
 });

@@ -892,6 +892,107 @@ select {
   display: block;
 }
 
+.bubble-text-segment {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.bubble-text-segment + .bubble-text-segment {
+  margin-top: 8px;
+}
+
+/* Apple Native Disclosure Card (inside chat bubbles) */
+.apple-disclosure {
+  margin: 8px 0;
+  border-radius: 12px;
+  border: 0.5px solid var(--apple-separator);
+  background: var(--apple-bg-elevated);
+  overflow: hidden;
+}
+
+.bubble > .apple-disclosure:first-child {
+  margin-top: 0;
+}
+
+.bubble > .apple-disclosure:last-child {
+  margin-bottom: 0;
+}
+
+:root[data-theme="dark"] .bubble-row.assistant .apple-disclosure {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] .bubble-row.assistant .apple-disclosure {
+    background: rgba(255, 255, 255, 0.06);
+  }
+}
+
+.apple-disclosure-trigger {
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 12px;
+  border: none;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+  text-align: left;
+  color: var(--apple-label-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  transition: background var(--apple-dur-fast) ease, color var(--apple-dur-fast) ease;
+}
+
+.apple-disclosure-trigger:active {
+  background: var(--apple-fill-quaternary);
+}
+
+.apple-disclosure-trigger:focus-visible {
+  outline: none;
+  box-shadow: inset var(--apple-focus-ring);
+}
+
+.apple-disclosure.open .apple-disclosure-trigger {
+  color: var(--apple-label);
+}
+
+.apple-disclosure-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.apple-disclosure-chevron {
+  color: var(--apple-label-tertiary);
+  flex-shrink: 0;
+  display: inline-flex;
+  transition: transform var(--apple-dur-snappy) var(--apple-spring-snappy);
+}
+
+.apple-disclosure.open .apple-disclosure-chevron {
+  transform: rotate(90deg);
+}
+
+.apple-disclosure-body {
+  padding: 10px 12px;
+  border-top: 0.5px solid var(--apple-separator);
+  font-size: calc(13px * var(--app-font-scale));
+  line-height: 1.55;
+  color: var(--apple-label-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-variant-numeric: tabular-nums;
+  max-height: 300px;
+  overflow-y: auto;
+  user-select: text;
+}
+
 .bubble-swipe-bar {
   margin-top: 4px;
   padding: 2px 4px;

@@ -2,7 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatHostError, hostBridge } from '../bridge/hostBridge.ts';
 import { AlertDialog, AppleSwitch, DetentSheet } from '../components/ApplePrimitives.tsx';
 import { ImportIcon, PlusIcon, SearchIcon, ShareIcon, TrashIcon, XMarkIcon } from '../components/Icons.tsx';
-import { createDefaultWorldBookEntry } from '../domain/nativeCodecs.ts';
+import {
+  createDefaultWorldBookEntry,
+  extractWorldBookQuickVars,
+  updateWorldBookQuickVar,
+} from '../domain/nativeCodecs.ts';
 import type {
   WorldBook,
   WorldBookEntry,
@@ -30,7 +34,15 @@ function formatPositionTag(entry: WorldBookEntry): string {
   }
 }
 
-export function WorldInfoSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function WorldInfoSheet({
+  open,
+  initialBookName,
+  onClose,
+}: {
+  open: boolean;
+  initialBookName?: string | null;
+  onClose: () => void;
+}) {
   const { worldBooks, saveWorldBook, importWorldBookFiles, deleteWorldBook, showToast } = useApp();
 
   const [activeBookName, setActiveBookName] = useState<string | null>(null);
@@ -42,6 +54,7 @@ export function WorldInfoSheet({ open, onClose }: { open: boolean; onClose: () =
   const [addingBook, setAddingBook] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<WorldBook | null>(null);
   const [pendingDeleteEntry, setPendingDeleteEntry] = useState<WorldBookEntry | null>(null);
+  const [quickVarDrafts, setQuickVarDrafts] = useState<Record<string, string>>({});
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -54,12 +67,30 @@ export function WorldInfoSheet({ open, onClose }: { open: boolean; onClose: () =
       setAddingBook(false);
       setPendingDelete(null);
       setPendingDeleteEntry(null);
+      setQuickVarDrafts({});
+      return;
     }
-  }, [open]);
+    if (initialBookName && worldBooks.some((b) => b.name === initialBookName)) {
+      setActiveBookName(initialBookName);
+    }
+  }, [initialBookName, open, worldBooks]);
 
   const activeBook = activeBookName
     ? (worldBooks.find((b) => b.name === activeBookName) ?? null)
     : null;
+
+  const quickVars = useMemo(
+    () => (activeBook ? extractWorldBookQuickVars(activeBook) : []),
+    [activeBook],
+  );
+
+  useEffect(() => {
+    const next: Record<string, string> = {};
+    for (const qv of quickVars) {
+      next[`${qv.entryUid}::${qv.varName}`] = qv.value;
+    }
+    setQuickVarDrafts(next);
+  }, [quickVars]);
 
   const filteredEntries = useMemo(() => {
     if (!activeBook) return [];
@@ -497,6 +528,53 @@ export function WorldInfoSheet({ open, onClose }: { open: boolean; onClose: () =
                     <XMarkIcon size={12} />
                   </button>
                 )}
+              </div>
+            </div>
+          )}
+          {quickVars.length > 0 && (
+            <div className="inset-section">
+              <div className="inset-section-title">快捷设定项</div>
+              <div className="inset-group">
+                {quickVars.map((qv) => {
+                  const key = `${qv.entryUid}::${qv.varName}`;
+                  const draft = quickVarDrafts[key] ?? qv.value;
+                  const dirty = draft.trim() !== qv.value;
+                  return (
+                    <div key={key} className="inset-row static">
+                      <div className="inset-row-body">
+                        <label className="apple-field-label">{qv.varName}</label>
+                        <input
+                          type="text"
+                          className="apple-field-input"
+                          value={draft}
+                          onChange={(e) =>
+                            setQuickVarDrafts((prev) => ({ ...prev, [key]: e.target.value }))
+                          }
+                          placeholder={`输入${qv.varName}`}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        className="apple-btn-plain"
+                        style={{ fontSize: 14, fontWeight: 600, flexShrink: 0 }}
+                        disabled={!dirty || !draft.trim()}
+                        onClick={() => {
+                          const updated = updateWorldBookQuickVar(
+                            activeBook,
+                            qv.entryUid,
+                            qv.varName,
+                            draft.trim(),
+                          );
+                          void saveWorldBook(updated)
+                            .then(() => showToast(`已更新「${qv.varName}」`))
+                            .catch((err) => showToast(formatHostError(err, '保存失败'), true));
+                        }}
+                      >
+                        保存
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}

@@ -10,6 +10,7 @@ import {
 import {
   createDefaultDialoguePreset,
   isPngBytes,
+  parseCharacterRegexScripts,
   parsePresetFromRaw,
   parseWorldBookJson,
   serializePresetToRaw,
@@ -307,7 +308,7 @@ export function extractClientVersion(raw: unknown): string {
       return rec.pkgVersion.trim();
     }
   }
-  return '1.0.5';
+  return '1.0.6';
 }
 
 async function commitBytes(
@@ -394,6 +395,10 @@ export function mapCharacterDto(dto: RawCharacterDto): CharacterCard {
     avatarUrl: dto.avatar ? `/characters/${encodeURIComponent(dto.avatar)}` : '',
     dateLastChat: dto.date_last_chat || 0,
     rawCardJson: typeof dto.json_data === 'string' ? dto.json_data : undefined,
+    regexScripts: parseCharacterRegexScripts(
+      ext,
+      typeof dto.json_data === 'string' ? dto.json_data : undefined,
+    ),
   };
 }
 
@@ -817,7 +822,7 @@ export const hostBridge = {
         characters?: RawCharacterDto[];
       }>('get_bootstrap_metadata'),
       invoke<RawCharacterDto[]>('get_all_characters', { shallow: false }).catch(() => null),
-      invoke<unknown>('get_client_version').catch(() => '1.0.5'),
+      invoke<unknown>('get_client_version').catch(() => '1.0.6'),
       loadSettingsEnvelope(),
       invoke<string[]>('list_presets', { apiId: 'openai' }).catch((): string[] => []),
       invoke<unknown>('list_world_info').catch((): unknown => []),
@@ -1827,9 +1832,9 @@ export const hostBridge = {
     if (!isTauriRuntime()) {
       return {
         hasUpdate: false,
-        currentVersion: '1.0.5',
-        latestVersion: '1.0.5',
-        releaseName: '苹果酒馆 v1.0.5',
+        currentVersion: '1.0.6',
+        latestVersion: '1.0.6',
+        releaseName: '苹果酒馆 v1.0.6',
         releaseNotes: '当前为预览模式，正式包内会直接连接发布仓库拉取最新苹果安装包。',
         htmlUrl: 'https://github.com/shu2223/AppleTavern/releases/latest',
       };
@@ -1906,7 +1911,7 @@ export const hostBridge = {
       meta: {
         exportedAt: new Date().toISOString(),
         mode: 'browser-preview',
-        version: context?.version ?? '1.0.5',
+        version: context?.version ?? '1.0.6',
       },
       llmConfig: {
         activeConnectionId: activeId,

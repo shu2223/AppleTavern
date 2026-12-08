@@ -7,11 +7,13 @@ import {
 } from '../components/ApplePrimitives.tsx';
 import { ChatBubbleIcon, PinIcon, PlusIcon, SparklesIcon, TrashIcon } from '../components/Icons.tsx';
 import { formatTimeShort } from '../domain/chatSerializer.ts';
+import { formatMessageForDisplay } from '../domain/messagePipeline.ts';
 import type { ChatSummary } from '../domain/types.ts';
 import { useApp } from '../state/AppContext.tsx';
 
 function SwipeableChatRow({
   item,
+  previewText,
   isOpen,
   hasAnyOpenSwipe,
   onOpenChange,
@@ -21,6 +23,7 @@ function SwipeableChatRow({
   onDelete,
 }: {
   item: ChatSummary;
+  previewText: string;
   isOpen: boolean;
   hasAnyOpenSwipe: boolean;
   onOpenChange: (open: boolean) => void;
@@ -157,7 +160,7 @@ function SwipeableChatRow({
               {formatTimeShort(item.lastTimestamp)}
             </span>
           </div>
-          <div className="chat-row-preview">{item.preview || '点击开始对话'}</div>
+          <div className="chat-row-preview">{previewText || '点击开始对话'}</div>
         </div>
       </button>
     </div>
@@ -169,6 +172,8 @@ export function ChatsTab() {
     loading,
     summaries,
     characters,
+    personas,
+    preferences,
     connections,
     setActiveTab,
     openChat,
@@ -176,6 +181,26 @@ export function ChatsTab() {
     togglePinChat,
     deleteChatSummary,
   } = useApp();
+
+  const charById = useMemo(() => new Map(characters.map((c) => [c.id, c])), [characters]);
+  const activePersonaName =
+    personas.find((p) => p.id === preferences.activePersonaId)?.name ||
+    personas.find((p) => p.isDefault)?.name ||
+    '我';
+
+  const cleanPreview = (item: ChatSummary): string => {
+    if (!item.preview) return '';
+    const char = charById.get(item.characterId);
+    return formatMessageForDisplay({
+      content: item.preview,
+      scripts: char?.regexScripts,
+      isUser: false,
+      isSystem: false,
+      depth: 0,
+      charName: char?.name ?? item.characterName,
+      userName: activePersonaName,
+    }).plainText;
+  };
 
   const [scrolled, setScrolled] = useState(false);
   const [search, setSearch] = useState('');
@@ -263,6 +288,7 @@ export function ChatsTab() {
                 <SwipeableChatRow
                   key={rowKey}
                   item={item}
+                  previewText={cleanPreview(item)}
                   isOpen={openSwipeKey === rowKey}
                   hasAnyOpenSwipe={openSwipeKey !== null}
                   onOpenChange={(open) =>

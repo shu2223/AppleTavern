@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { formatHostError } from '../bridge/hostBridge.ts';
 import { Avatar, DetentSheet } from '../components/ApplePrimitives.tsx';
+import { ChevronRightIcon } from '../components/Icons.tsx';
+import { WorldInfoSheet } from '../components/WorldInfoSheet.tsx';
 import type { CharacterCard } from '../domain/types.ts';
 import { useApp } from '../state/AppContext.tsx';
 
@@ -26,6 +28,7 @@ export function CharacterEditorSheet({
   const [systemPrompt, setSystemPrompt] = useState('');
   const [postHistoryInstructions, setPostHistoryInstructions] = useState('');
   const [linkedWorldBook, setLinkedWorldBook] = useState('');
+  const [worldSheetOpen, setWorldSheetOpen] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -71,6 +74,7 @@ export function CharacterEditorSheet({
         avatarUrl: character?.avatarUrl ?? '',
         dateLastChat: character?.dateLastChat ?? Date.now(),
         rawCardJson: character?.rawCardJson,
+        regexScripts: character?.regexScripts,
       });
       showToast(character ? '已更新角色卡' : '已创建新角色');
       onClose();
@@ -216,6 +220,23 @@ export function CharacterEditorSheet({
               </select>
             </div>
           </div>
+          {linkedWorldBook && (
+            <button
+              type="button"
+              className="inset-row"
+              onClick={() => setWorldSheetOpen(true)}
+            >
+              <div className="inset-row-body">
+                <div className="inset-row-title" style={{ color: 'var(--apple-blue)' }}>
+                  查看并编辑专属世界书条目
+                </div>
+                <div className="inset-row-subtitle">
+                  修改「{linkedWorldBook}」里的作品名与各项设定
+                </div>
+              </div>
+              <ChevronRightIcon size={16} style={{ color: 'var(--apple-label-tertiary)' }} />
+            </button>
+          )}
         </div>
       </div>
 
@@ -260,6 +281,12 @@ export function CharacterEditorSheet({
           </div>
         </div>
       </div>
+
+      <WorldInfoSheet
+        open={worldSheetOpen}
+        initialBookName={linkedWorldBook}
+        onClose={() => setWorldSheetOpen(false)}
+      />
     </DetentSheet>
   );
 }

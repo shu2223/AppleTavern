@@ -116,15 +116,11 @@
         "type": "background"
     },
     {
-        "filename": "default_Seraphina.png",
+        "filename": "万能同人卡-现实日常版.png",
         "type": "character"
     },
     {
-        "filename": "Seraphina",
-        "type": "sprites"
-    },
-    {
-        "filename": "Eldoria.json",
+        "filename": "万能同人卡-现实日常版.json",
         "type": "world"
     },
     {

@@ -85,7 +85,21 @@ test('loadInitialData normalizes VersionInfo, settings envelope, presets, world 
             alternate_greetings: ['备用开场白'],
             system_prompt: '系统指令',
             creator_notes: '雨夜店主',
-            extensions: { world: '旧书店世界观' },
+            extensions: {
+              world: '旧书店世界观',
+              regex_scripts: [
+                {
+                  id: 'r1',
+                  scriptName: '隐藏自检',
+                  findRegex: '/<check>[\\s\\S]*?<\\/check>/g',
+                  replaceString: '',
+                  placement: [2],
+                  disabled: false,
+                  markdownOnly: true,
+                  promptOnly: false,
+                },
+              ],
+            },
             json_data: '{"spec":"chara_card_v2","data":{"tags":["日常"]}}',
           },
         ];
@@ -207,6 +221,8 @@ test('loadInitialData normalizes VersionInfo, settings envelope, presets, world 
     assert.equal(data.characters.length, 1);
     assert.equal(data.characters[0].id, 'Seraphina');
     assert.equal(data.characters[0].description, '完整背景设定');
+    assert.equal(data.characters[0].regexScripts?.length, 1);
+    assert.equal(data.characters[0].regexScripts?.[0].scriptName, '隐藏自检');
     assert.equal(data.summaries[0].pinned, true);
 
     assert.equal(data.worldBooks.length, 1);

@@ -42,7 +42,7 @@ impl DataDirectory {
         let user_data = default_user.clone();
         let default_avatar = default_user
             .join("characters")
-            .join("default_Seraphina.png");
+            .join("万能同人卡-现实日常版.png");
         let groups = default_user.join("groups");
         let group_chats = default_user.join("group chats");
         let backups = default_user.join("backups");

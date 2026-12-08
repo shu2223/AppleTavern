@@ -35,20 +35,20 @@ interface PreviewStore {
 }
 
 function makeDefaultPreviewStore(): PreviewStore {
-  const luna: CharacterCard = {
-    id: 'Seraphina',
-    name: '塞拉菲娜',
-    tagline: '雨夜书店店主 · 温柔克制的倾听者',
-    description: '在老街转角经营一家通宵旧书店，喜欢煮热红茶，总能敏锐察觉来客的情绪。',
-    personality: '温柔、细心、带一点恰到好处的幽默感',
-    scenario: '深秋雨夜，店门上的铜铃轻轻响了一声。',
-    firstMessage: '外面的雨还没停呢。先把伞放在门边吧，我刚煮好一壶大吉岭，要来一杯吗？',
-    alternateGreetings: ['今晚书店很安静，只有雨声和壁炉里的木柴声。想聊点什么，还是随便挑一本书看？'],
+  const universalCard: CharacterCard = {
+    id: '万能同人卡-现实日常版',
+    name: '万能同人卡',
+    tagline: '现代现实世界日常版（已移除全部战斗数值与奇幻设定）',
+    description: '',
+    personality: '',
+    scenario: '',
+    firstMessage: '(输入[开始]开始故事)',
+    alternateGreetings: [],
     mesExample: '',
     systemPrompt: '',
     postHistoryInstructions: '',
     fav: true,
-    linkedWorldBook: '老街旧书店设定',
+    linkedWorldBook: '万能同人卡-现实日常版',
     avatarUrl: '',
     dateLastChat: Date.now() - 1800_000,
   };
@@ -71,51 +71,26 @@ function makeDefaultPreviewStore(): PreviewStore {
     dateLastChat: Date.now() - 86400_000,
   };
 
-  const chat1Key = `${luna.id}::chat-1.jsonl`;
+  const chat1Key = `${universalCard.id}::chat-1.jsonl`;
   const chat1: ChatSession = {
-    characterId: luna.id,
-    characterName: luna.name,
+    characterId: universalCard.id,
+    characterName: universalCard.name,
     userName: '我',
     fileName: 'chat-1.jsonl',
     createDate: new Date(Date.now() - 3600_000).toISOString(),
     personaName: '默认身份',
-    worldBooks: ['老街旧书店设定'],
+    worldBooks: ['万能同人卡-现实日常版'],
     presetName: '默认对话预设',
     rawMetadata: {},
     messages: [
       {
         id: createMessageId(),
-        name: luna.name,
+        name: universalCard.name,
         isUser: false,
         isSystem: false,
         sendDate: new Date(Date.now() - 3500_000).toISOString(),
-        content: luna.firstMessage,
-        swipes: [luna.firstMessage, luna.alternateGreetings[0]],
-        swipeId: 0,
-        extra: {},
-      },
-      {
-        id: createMessageId(),
-        name: '我',
-        isUser: true,
-        isSystem: false,
-        sendDate: new Date(Date.now() - 2400_000).toISOString(),
-        content: '好啊，刚下班淋了点雨，正好暖暖手。今天店里人多吗？',
-        swipes: ['好啊，刚下班淋了点雨，正好暖暖手。今天店里人多吗？'],
-        swipeId: 0,
-        extra: {},
-      },
-      {
-        id: createMessageId(),
-        name: luna.name,
-        isUser: false,
-        isSystem: false,
-        sendDate: new Date(Date.now() - 1800_000).toISOString(),
-        content: '傍晚来了两位躲雨的学生，借走两本旧诗集后店里就一直很安静了。杯子我提前温过了，你坐靠窗那张椅子吧，能看到街灯在水洼里的倒影。',
-        swipes: [
-          '傍晚来了两位躲雨的学生，借走两本旧诗集后店里就一直很安静了。杯子我提前温过了，你坐靠窗那张椅子吧，能看到街灯在水洼里的倒影。',
-          '雨大了之后就没怎么来客人啦，正好留了最暖和的壁炉边给你。先把外套脱下来烘干吧。',
-        ],
+        content: universalCard.firstMessage,
+        swipes: [universalCard.firstMessage],
         swipeId: 0,
         extra: {},
       },
@@ -125,10 +100,10 @@ function makeDefaultPreviewStore(): PreviewStore {
   return {
     preferences: {
       ...DEFAULT_APP_PREFERENCES,
-      pinnedChats: [{ characterId: luna.id, fileName: 'chat-1.jsonl' }],
-      enabledWorldBooks: ['老街旧书店设定'],
+      pinnedChats: [{ characterId: universalCard.id, fileName: 'chat-1.jsonl' }],
+      enabledWorldBooks: ['万能同人卡-现实日常版'],
     },
-    characters: [luna, linxi],
+    characters: [universalCard, linxi],
     chats: { [chat1Key]: chat1 },
     personas: [
       {
@@ -141,20 +116,14 @@ function makeDefaultPreviewStore(): PreviewStore {
     ],
     worldBooks: [
       {
-        name: '老街旧书店设定',
+        name: '万能同人卡-现实日常版',
         enabled: true,
         entries: [
           {
-            ...createDefaultWorldBookEntry('wb-1'),
-            keys: ['红茶', '大吉岭', '茶'],
-            content: '书店吧台后面有一整排锡兰和大吉岭红茶罐，雨天会免费给熟客续杯。',
-            constant: false,
-            enabled: true,
-          },
-          {
-            ...createDefaultWorldBookEntry('wb-2'),
+            ...createDefaultWorldBookEntry('wb-work'),
+            comment: 'MAIN—作品名',
             keys: [],
-            content: '旧书店位于梧桐路 17 号，木地板踩上去会有轻微的吱呀声。',
+            content: '{{setvar::作品名::现实世界}}',
             constant: true,
             enabled: true,
           },
@@ -268,7 +237,7 @@ export const previewBridge = {
         allowEndpointOverrides: true,
         allowExternalImport: true,
       },
-      version: '1.0.5',
+      version: '1.0.6',
     };
   },
 

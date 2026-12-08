@@ -1,5 +1,6 @@
 import type {
   CharacterCard,
+  CharacterRegexScript,
   DialoguePreset,
   PresetPromptItem,
   PromptInjectionPosition,
@@ -822,5 +823,160 @@ export function parseCharacterCardBytesForPreview(
     avatarUrl,
     dateLastChat: Date.now(),
     rawCardJson: rawText,
+    regexScripts: parseCharacterRegexScripts(ext, rawText),
   };
+}
+
+export function parseCharacterRegexScripts(
+  extensions?: Record<string, unknown> | null,
+  rawCardJson?: string,
+): CharacterRegexScript[] {
+  let rawScripts: unknown = extensions && Array.isArray(extensions.regex_scripts) ? extensions.regex_scripts : null;
+
+  if (!rawScripts && rawCardJson) {
+    try {
+      const parsed = JSON.parse(rawCardJson) as unknown;
+      if (isPlainRecord(parsed)) {
+        const data = isPlainRecord(parsed.data) ? parsed.data : null;
+        const dataExt = data && isPlainRecord(data.extensions) ? data.extensions : null;
+        const topExt = isPlainRecord(parsed.extensions) ? parsed.extensions : null;
+        if (dataExt && Array.isArray(dataExt.regex_scripts)) {
+          rawScripts = dataExt.regex_scripts;
+        } else if (topExt && Array.isArray(topExt.regex_scripts)) {
+          rawScripts = topExt.regex_scripts;
+        }
+      }
+    } catch {
+      // Ignore malformed rawCardJson
+    }
+  }
+
+  if (!Array.isArray(rawScripts)) return [];
+
+  const result: CharacterRegexScript[] = [];
+  rawScripts.forEach((item, idx) => {
+    if (!isPlainRecord(item)) return;
+    const findRegex = asString(item.findRegex);
+    if (!findRegex) return;
+    result.push({
+      id: asString(item.id) || `regex-${idx}`,
+      scriptName: asString(item.scriptName),
+      findRegex,
+      replaceString: asString(item.replaceString),
+      trimStrings: Array.isArray(item.trimStrings)
+        ? item.trimStrings.map((s) => String(s ?? '')).filter(Boolean)
+        : [],
+      placement: Array.isArray(item.placement)
+        ? item.placement.map((n) => Number(n)).filter((n) => Number.isFinite(n))
+        : [],
+      disabled: Boolean(item.disabled),
+      markdownOnly: Boolean(item.markdownOnly),
+      promptOnly: Boolean(item.promptOnly),
+      minDepth:
+        typeof item.minDepth === 'number' && Number.isFinite(item.minDepth) ? item.minDepth : null,
+      maxDepth:
+        typeof item.maxDepth === 'number' && Number.isFinite(item.maxDepth) ? item.maxDepth : null,
+      substituteRegex:
+        typeof item.substituteRegex === 'number' && Number.isFinite(item.substituteRegex)
+          ? item.substituteRegex
+          : 0,
+    });
+  });
+
+  return result;
+}
+
+export interface WorldBookQuickVar {
+  entryUid: string;
+  entryComment: string;
+  varName: string;
+  value: string;
+}
+
+interface BalancedSetVarMatch {
+  start: number;
+  end: number;
+  varName: string;
+  value: string;
+}
+
+function scanBalancedSetVarMacros(text: string): BalancedSetVarMatch[] {
+  const matches: BalancedSetVarMatch[] = [];
+  let i = 0;
+  while (i < text.length) {
+    const open = text.indexOf('{{', i);
+    if (open === -1) break;
+    let depth = 1;
+    let j = open + 2;
+    while (j < text.length && depth > 0) {
+      if (text[j] === '{' && text[j + 1] === '{') {
+        depth += 1;
+        j += 2;
+      } else if (text[j] === '}' && text[j + 1] === '}') {
+        depth -= 1;
+        j += 2;
+      } else {
+        j += 1;
+      }
+    }
+    if (depth !== 0) break;
+
+    const inner = text.slice(open + 2, j - 2);
+    const firstSep = inner.indexOf('::');
+    if (firstSep !== -1) {
+      const op = inner.slice(0, firstSep).trim().toLowerCase();
+      if (op === 'setvar') {
+        const rest = inner.slice(firstSep + 2);
+        const secondSep = rest.indexOf('::');
+        if (secondSep !== -1) {
+          const varName = rest.slice(0, secondSep).trim();
+          const value = rest.slice(secondSep + 2);
+          if (varName) {
+            matches.push({ start: open, end: j, varName, value });
+          }
+        }
+      }
+    }
+    i = j;
+  }
+  return matches;
+}
+
+export function extractWorldBookQuickVars(book: WorldBook): WorldBookQuickVar[] {
+  const byName = new Map<string, WorldBookQuickVar>();
+  for (const entry of book.entries) {
+    if (!entry.enabled || !entry.content) continue;
+    const found = scanBalancedSetVarMacros(entry.content);
+    for (const m of found) {
+      const trimmedVal = m.value.trim();
+      if (!trimmedVal || m.value.includes('\n') || trimmedVal.length > 80) continue;
+      byName.set(m.varName, {
+        entryUid: entry.uid,
+        entryComment: entry.comment,
+        varName: m.varName,
+        value: trimmedVal,
+      });
+    }
+  }
+  return [...byName.values()];
+}
+
+export function updateWorldBookQuickVar(
+  book: WorldBook,
+  entryUid: string,
+  varName: string,
+  nextValue: string,
+): WorldBook {
+  const entries = book.entries.map((entry) => {
+    if (entry.uid !== entryUid) return entry;
+    const matches = scanBalancedSetVarMacros(entry.content).filter((m) => m.varName === varName);
+    if (matches.length === 0) return entry;
+    let updated = entry.content;
+    for (let idx = matches.length - 1; idx >= 0; idx--) {
+      const m = matches[idx];
+      updated = `${updated.slice(0, m.start)}{{setvar::${varName}::${nextValue}}}${updated.slice(m.end)}`;
+    }
+    return { ...entry, content: updated };
+  });
+  return { ...book, entries };
 }
