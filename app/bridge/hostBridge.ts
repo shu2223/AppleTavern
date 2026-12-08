@@ -160,7 +160,7 @@ export function extractClientVersion(raw: unknown): string {
       return rec.pkgVersion.trim();
     }
   }
-  return '1.0.2';
+  return '1.0.3';
 }
 
 async function commitBytes(
@@ -627,7 +627,7 @@ export const hostBridge = {
         characters?: RawCharacterDto[];
       }>('get_bootstrap_metadata'),
       invoke<RawCharacterDto[]>('get_all_characters', { shallow: false }).catch(() => null),
-      invoke<unknown>('get_client_version').catch(() => '1.0.2'),
+      invoke<unknown>('get_client_version').catch(() => '1.0.3'),
       loadSettingsEnvelope(),
       invoke<string[]>('list_presets', { apiId: 'openai' }).catch((): string[] => []),
       invoke<unknown>('list_world_info').catch((): unknown => []),
@@ -1478,9 +1478,9 @@ export const hostBridge = {
     if (!isTauriRuntime()) {
       return {
         hasUpdate: false,
-        currentVersion: '1.0.2',
-        latestVersion: '1.0.2',
-        releaseName: '苹果酒馆 v1.0.2',
+        currentVersion: '1.0.3',
+        latestVersion: '1.0.3',
+        releaseName: '苹果酒馆 v1.0.3',
         releaseNotes: '当前为预览模式，正式包内会直接连接发布仓库拉取最新苹果安装包。',
         htmlUrl: 'https://github.com/shu2223/AppleTavern/releases/latest',
       };
@@ -1525,16 +1525,12 @@ export const hostBridge = {
 
   async syncNativeBackdrop(isDark: boolean): Promise<void> {
     if (!isTauriRuntime()) return;
-    const snap = await invoke<{ revision?: number } | null>('get_window_snapshot').catch(
-      () => null,
-    );
-    const windowRevision = typeof snap?.revision === 'number' ? snap.revision : 0;
     const color: [number, number, number] = isDark ? [0, 0, 0] : [255, 255, 255];
     await invoke('set_window_backdrop', {
       request: {
-        windowRevision,
+        windowRevision: 0,
         color,
-        wallpaper: { resourcePath: null, size: 'cover', position: 'center' },
+        wallpaper: null,
       },
     }).catch(() => {});
   },

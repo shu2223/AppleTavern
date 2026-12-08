@@ -11,7 +11,7 @@ body,
   margin: 0;
   padding: 0;
   width: 100%;
-  height: 100dvh;
+  height: 100%;
   overflow: hidden;
   background: var(--apple-bg-base);
   color: var(--apple-label);
@@ -60,7 +60,7 @@ select {
 .app-shell {
   position: relative;
   width: 100%;
-  height: 100dvh;
+  height: 100%;
   overflow: hidden;
   background: var(--apple-bg-base);
 }
@@ -90,7 +90,7 @@ select {
   position: sticky;
   top: 0;
   z-index: 20;
-  padding-top: var(--safe-top);
+  padding: var(--safe-top) var(--safe-right) 0 var(--safe-left);
   transition: background var(--apple-dur-fast) ease, border-color var(--apple-dur-fast) ease;
   border-bottom: 0.5px solid transparent;
 }
@@ -133,7 +133,7 @@ select {
 }
 
 .ios-large-header-flow {
-  padding-bottom: 2px;
+  padding: 0 var(--safe-right) 2px var(--safe-left);
 }
 
 .ios-large-title-wrap {
@@ -407,7 +407,7 @@ select {
 
 /* Inset Grouped List (Settings / Forms) */
 .inset-section {
-  padding: 8px 16px 12px;
+  padding: 8px calc(16px + var(--safe-right)) 12px calc(16px + var(--safe-left));
 }
 
 .inset-section-title {
@@ -561,7 +561,7 @@ select {
   z-index: 1;
   width: 100%;
   min-height: 74px;
-  padding: 10px 16px;
+  padding: 10px calc(16px + var(--safe-right)) 10px calc(16px + var(--safe-left));
   border: none;
   background: var(--apple-bg-base);
   display: flex;
@@ -632,7 +632,7 @@ select {
 
 /* Characters 2-Column Portrait Grid */
 .character-grid {
-  padding: 6px 16px 16px;
+  padding: 6px calc(16px + var(--safe-right)) 16px calc(16px + var(--safe-left));
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
@@ -776,7 +776,7 @@ select {
 .chat-topbar {
   position: relative;
   z-index: 10;
-  padding-top: var(--safe-top);
+  padding: var(--safe-top) var(--safe-right) 0 var(--safe-left);
   border-bottom: 0.5px solid var(--apple-separator);
 }
 
@@ -835,7 +835,7 @@ select {
   overflow-y: auto;
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
-  padding: 14px 14px 18px;
+  padding: 14px calc(14px + var(--safe-right)) 18px calc(14px + var(--safe-left));
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -957,7 +957,7 @@ select {
 .chat-composer-wrap {
   position: relative;
   z-index: 10;
-  padding: 8px 12px max(10px, var(--safe-bottom));
+  padding: 8px calc(12px + var(--safe-right)) max(10px, var(--safe-bottom)) calc(12px + var(--safe-left));
   border-top: 0.5px solid var(--apple-separator);
 }
 
@@ -1091,7 +1091,7 @@ select {
 .detent-sheet {
   width: 100%;
   max-width: 560px;
-  max-height: 92dvh;
+  max-height: 92%;
   border-radius: 22px 22px 0 0;
   background: var(--apple-bg-grouped);
   box-shadow: var(--apple-shadow-popover);
@@ -1109,11 +1109,11 @@ select {
 }
 
 .detent-sheet.medium {
-  height: 62dvh;
+  height: 62%;
 }
 
 .detent-sheet.large {
-  height: 92dvh;
+  height: 92%;
 }
 
 @keyframes sheet-up {
@@ -1313,7 +1313,7 @@ select {
 
 /* Empty State */
 .empty-state {
-  padding: 64px 28px;
+  padding: 64px calc(28px + var(--safe-right)) 64px calc(28px + var(--safe-left));
   display: flex;
   flex-direction: column;
   align-items: center;

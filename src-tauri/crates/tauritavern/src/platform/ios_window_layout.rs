@@ -1,11 +1,11 @@
-//! UIKit owns safe-area and keyboard geometry; WKWebView is an ordinary content view.
-//! A host scroll view supplies UIKit's interactive keyboard-dismissal gesture.
+//! WKWebView fills the window edge-to-edge (consuming CSS `env(safe-area-inset-*)`)
+//! while UIKit owns keyboard geometry and interactive keyboard-dismissal.
 use std::cell::{Cell, RefCell};
 
 use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
-use objc2::{ClassType, DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
+use objc2::{ClassType, DefinedClass, MainThreadOnly, Message, available, define_class, msg_send, sel};
 use objc2_foundation::{NSArray, NSData, NSObjectProtocol, NSPoint, NSRect, NSSize};
 use objc2_ui_kit::{
     NSLayoutConstraint, UIColor, UIGestureRecognizer, UIGestureRecognizerDelegate,
@@ -28,7 +28,7 @@ struct WindowHostIvars {
     window: WebviewWindow,
     snapshot: RefCell<Option<WindowSnapshot>>,
     wallpaper_token: Cell<u64>,
-    color: Cell<[u8; 3]>,
+    color: Cell<Option<[u8; 3]>>,
     status_bar_style: Cell<UIStatusBarStyle>,
     strips: RefCell<Vec<VisibleStrip>>,
     /// The content viewport's edges, excluding the keyboard: the safe area, held below the
@@ -185,7 +185,7 @@ thread_local! {
 
 impl WindowHost {
     fn set_color(&self, color: [u8; 3]) {
-        self.ivars().color.set(color);
+        self.ivars().color.set(Some(color));
         self.setBackgroundColor(Some(&UIColor::colorWithRed_green_blue_alpha(
             f64::from(color[0]) / 255.0,
             f64::from(color[1]) / 255.0,
@@ -195,40 +195,46 @@ impl WindowHost {
     }
 
     fn update_status_bar_style(&self) {
-        // The status bar sits in the vertical bar, which also holds the drawers.
-        let drawer_bar = self
-            .ivars()
-            .snapshot
-            .borrow()
-            .as_ref()
-            .and_then(|snapshot| snapshot.drawer_bar);
-        let status_bar_edge = match drawer_bar.map(|bar| bar.edge) {
-            Some(DrawerBarEdge::Left) => StripEdge::Left,
-            Some(DrawerBarEdge::Right) => StripEdge::Right,
-            Some(DrawerBarEdge::Top) | None => StripEdge::Top,
-        };
-        let average = self
-            .ivars()
-            .strips
-            .borrow()
-            .iter()
-            .find(|strip| strip.edge == status_bar_edge)
-            .map(|strip| strip.average)
-            .unwrap_or([0.0; 4]);
-        let color = self.ivars().color.get();
-        let linear: [f64; 3] = std::array::from_fn(|index| {
-            let srgb = f64::from(average[index])
-                + (1.0 - f64::from(average[3])) * f64::from(color[index]) / 255.0;
-            if srgb <= 0.04045 {
-                srgb / 12.92
-            } else {
-                ((srgb + 0.055) / 1.055).powf(2.4)
-            }
-        });
-        let style = if 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2] > 0.179 {
-            UIStatusBarStyle::DarkContent
+        let explicit_color = self.ivars().color.get();
+        let has_strips = !self.ivars().strips.borrow().is_empty();
+        let style = if explicit_color.is_none() && !has_strips {
+            UIStatusBarStyle::Default
         } else {
-            UIStatusBarStyle::LightContent
+            // The status bar sits in the vertical bar, which also holds the drawers.
+            let drawer_bar = self
+                .ivars()
+                .snapshot
+                .borrow()
+                .as_ref()
+                .and_then(|snapshot| snapshot.drawer_bar);
+            let status_bar_edge = match drawer_bar.map(|bar| bar.edge) {
+                Some(DrawerBarEdge::Left) => StripEdge::Left,
+                Some(DrawerBarEdge::Right) => StripEdge::Right,
+                Some(DrawerBarEdge::Top) | None => StripEdge::Top,
+            };
+            let average = self
+                .ivars()
+                .strips
+                .borrow()
+                .iter()
+                .find(|strip| strip.edge == status_bar_edge)
+                .map(|strip| strip.average)
+                .unwrap_or([0.0; 4]);
+            let color = explicit_color.unwrap_or([0; 3]);
+            let linear: [f64; 3] = std::array::from_fn(|index| {
+                let srgb = f64::from(average[index])
+                    + (1.0 - f64::from(average[3])) * f64::from(color[index]) / 255.0;
+                if srgb <= 0.04045 {
+                    srgb / 12.92
+                } else {
+                    ((srgb + 0.055) / 1.055).powf(2.4)
+                }
+            });
+            if 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2] > 0.179 {
+                UIStatusBarStyle::DarkContent
+            } else {
+                UIStatusBarStyle::LightContent
+            }
         };
         if self.ivars().status_bar_style.replace(style) == style {
             return;
@@ -402,7 +408,7 @@ pub unsafe fn install(webview: &UIView, window: WebviewWindow) {
         window,
         snapshot: RefCell::new(None),
         wallpaper_token: Cell::new(0),
-        color: Cell::new([0; 3]),
+        color: Cell::new(None),
         status_bar_style: Cell::new(UIStatusBarStyle::Default),
         strips: RefCell::new(Vec::new()),
         content: UILayoutGuide::new(mtm),
@@ -413,7 +419,7 @@ pub unsafe fn install(webview: &UIView, window: WebviewWindow) {
     });
     let host: Retained<WindowHost> =
         unsafe { msg_send![super(allocated), initWithFrame: parent.bounds()] };
-    host.set_color([0; 3]);
+    host.setBackgroundColor(Some(&UIColor::systemBackgroundColor()));
     host.setAutoresizingMask(
         UIViewAutoresizing::FlexibleWidth | UIViewAutoresizing::FlexibleHeight,
     );
@@ -446,22 +452,28 @@ pub unsafe fn install(webview: &UIView, window: WebviewWindow) {
     );
     webview.setAutoresizingMask(UIViewAutoresizing::empty());
     webview.setTranslatesAutoresizingMaskIntoConstraints(false);
-    // The guide rests at the bottom safe area when a docked keyboard is absent.
-    // Floating/undocked keyboards do not reserve the entire viewport.
-    let keyboard = host.keyboardLayoutGuide();
-    let keyboard_constraint = webview
-        .bottomAnchor()
-        .constraintEqualToAnchor(&keyboard.topAnchor());
+    // Edge-to-edge on host; CSS consumes `env(safe-area-inset-*)` while UIKit tracks keyboard height.
+    let keyboard_constraint = if available!(ios = 17.0) {
+        let keyboard = host.keyboardLayoutGuide();
+        keyboard.setUsesBottomSafeArea(false);
+        webview
+            .bottomAnchor()
+            .constraintEqualToAnchor(&keyboard.topAnchor())
+    } else {
+        webview
+            .bottomAnchor()
+            .constraintEqualToAnchor(&host.bottomAnchor())
+    };
     let content_constraints = vec![
         webview
             .topAnchor()
-            .constraintEqualToAnchor(&content.topAnchor()),
+            .constraintEqualToAnchor(&host.topAnchor()),
         webview
             .leadingAnchor()
-            .constraintEqualToAnchor(&content.leadingAnchor()),
+            .constraintEqualToAnchor(&host.leadingAnchor()),
         webview
             .trailingAnchor()
-            .constraintEqualToAnchor(&content.trailingAnchor()),
+            .constraintEqualToAnchor(&host.trailingAnchor()),
         keyboard_constraint.clone(),
     ];
     let allocated = KeyboardScrollView::alloc(mtm).set_ivars(KeyboardScrollViewIvars {
@@ -557,17 +569,20 @@ pub(super) async fn begin_backdrop(
     let color = request.color;
     let replace_wallpaper = request.wallpaper.is_some();
     with_host(app, move |host| {
+        if !replace_wallpaper {
+            host.set_color(color);
+            host.update_status_bar_style();
+            return Ok(None);
+        }
         let window = host.ivars().snapshot.borrow().clone();
         let Some(window) = window.filter(|window| window.revision == window_revision) else {
             return Ok(None);
         };
         host.set_color(color);
-        if replace_wallpaper {
-            host.ivars()
-                .wallpaper_token
-                .set(host.ivars().wallpaper_token.get() + 1);
-            host.clear_strips();
-        }
+        host.ivars()
+            .wallpaper_token
+            .set(host.ivars().wallpaper_token.get() + 1);
+        host.clear_strips();
         host.update_status_bar_style();
         Ok(Some(WallpaperRenderTarget {
             window,

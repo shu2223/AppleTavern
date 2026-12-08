@@ -87,7 +87,7 @@ test('loadInitialData normalizes VersionInfo, settings envelope, presets, world 
         return {
           agent: 'SillyTavern:1.19.1:TauriTavern',
           pkgVersion: '1.19.1',
-          tauriVersion: '1.0.2',
+          tauriVersion: '1.0.3',
           gitRevision: null,
           gitBranch: null,
           defaultUpdateChannel: 'stable',
@@ -191,7 +191,7 @@ test('loadInitialData normalizes VersionInfo, settings envelope, presets, world 
   try {
     const data = await hostBridge.loadInitialData();
     assert.equal(typeof data.version, 'string');
-    assert.equal(data.version, '1.0.2');
+    assert.equal(data.version, '1.0.3');
     assert.equal(data.preferences.theme, 'dark');
     assert.equal(data.preferences.connectionModels['openai-main'], 'gpt-4.1-mini');
     assert.deepEqual(data.preferences.pinnedChats, [
