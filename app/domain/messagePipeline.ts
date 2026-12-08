@@ -201,6 +201,254 @@ function isCollapsibleScript(script: CharacterRegexScript): boolean {
   return /<(?:details|summary|style|div|section|iframe)\b/i.test(script.replaceString);
 }
 
+const AUXILIARY_DISCLOSURE_TITLES: Record<string, string> = {
+  timeline_engine: '时间线引擎',
+  character_status: '当前互动角色',
+  status: '当前状态',
+  status_bar: '状态栏',
+  state: '当前状态',
+  choice_panel: '行动选项',
+  choices: '行动选项',
+  options: '行动选项',
+  action_choices: '行动选项',
+  ink_scroll_summary: '剧情摘要',
+  summary: '剧情摘要',
+  chapter_summary: '本回摘要',
+  scene_summary: '场景摘要',
+  recap: '前情回顾',
+  memory: '记忆备忘',
+  memory_bank: '记忆备忘',
+  relationship: '关系状态',
+  affection: '好感状态',
+  favorability: '好感状态',
+  inventory: '随身物品',
+  items: '随身物品',
+  quest: '当前事项',
+  quests: '当前事项',
+  objective: '当前目标',
+  world_state: '世界状态',
+  scene_info: '场景信息',
+  environment: '当前环境',
+};
+
+const AUXILIARY_HIDDEN_TAG_SET = new Set([
+  'canon_interceptor',
+  'appearance_check',
+  'combat_driver',
+  'rule_力量基准',
+  'user_persona_lock',
+  'name_lock',
+  'thinking',
+  'think',
+  'thought',
+  'reasoning',
+  'scratchpad',
+  'inner_monologue',
+  'cot',
+  'plan',
+  'reflection',
+  'sanity_check',
+  'lore_check',
+  'content_check',
+  'logic_check',
+  'format_check',
+  'style_check',
+  'disclaimer',
+  'ooc_note',
+]);
+
+const STANDARD_HTML_TAGS = new Set([
+  'p',
+  'div',
+  'span',
+  'br',
+  'hr',
+  'strong',
+  'b',
+  'em',
+  'i',
+  'u',
+  's',
+  'del',
+  'ins',
+  'code',
+  'pre',
+  'blockquote',
+  'ul',
+  'ol',
+  'li',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'a',
+  'img',
+  'table',
+  'thead',
+  'tbody',
+  'tfoot',
+  'tr',
+  'th',
+  'td',
+  'details',
+  'summary',
+  'style',
+  'script',
+  'ruby',
+  'rt',
+  'rp',
+  'sub',
+  'sup',
+  'small',
+  'mark',
+  'font',
+  'center',
+  'q',
+  'cite',
+  'kbd',
+  'var',
+  'abbr',
+  'time',
+  'article',
+  'section',
+  'header',
+  'footer',
+  'aside',
+  'main',
+  'nav',
+  'figure',
+  'figcaption',
+  'video',
+  'audio',
+  'source',
+  'svg',
+  'path',
+]);
+
+const STORY_WRAPPER_TAGS_RE =
+  /<\/?(?:story_scene|opening|status_format|narrative|story|main_text|body_text|story_text|bot|user|char)\b[^>]*>/gi;
+
+const TRAILING_PANEL_TAG_RE =
+  /(?:_panel|_summary|_status|_engine|_card|_box|_bar|_hud|_info|_menu|_log|_notice|_scroll|_tracker|_state)$/i;
+
+function isHiddenAuxiliaryTag(tag: string): boolean {
+  const lower = tag.toLowerCase();
+  if (AUXILIARY_HIDDEN_TAG_SET.has(lower)) return true;
+  return /^(?:rule_|.*_(?:interceptor|check|driver|lock|cot|reasoning))$/i.test(lower);
+}
+
+function resolveAuxiliaryTitle(tag: string): string {
+  const lower = tag.toLowerCase();
+  const mapped = AUXILIARY_DISCLOSURE_TITLES[lower];
+  if (mapped) return mapped;
+  if (/(?:_panel|_card|_box|_hud)$/i.test(lower)) return '辅助面板';
+  if (/(?:_summary|_recap|_scroll)$/i.test(lower)) return '剧情摘要';
+  if (/(?:_status|_state)$/i.test(lower)) return '当前状态';
+  if (/(?:_choice|_choices|_option|_options)$/i.test(lower)) return '行动选项';
+  if (/_memory$/i.test(lower)) return '记忆备忘';
+  if (/_info$/i.test(lower)) return '附加信息';
+  if (/[\u4e00-\u9fff]/.test(tag)) return tag;
+  return '附加面板';
+}
+
+function formatAuxiliaryBlock(
+  baseTitle: string,
+  rawInner: string,
+  isStreamingSuffix = false,
+): { title: string; content: string } | null {
+  const clean = extractCleanHtmlBody(rawInner);
+  if (!clean) return null;
+
+  let subtitle = '';
+  const formattedLines: string[] = [];
+
+  for (const rawLine of clean.split('\n')) {
+    const line = rawLine.trim();
+    if (!line) {
+      if (formattedLines.length > 0 && formattedLines[formattedLines.length - 1] !== '') {
+        formattedLines.push('');
+      }
+      continue;
+    }
+
+    const headerMatch = line.match(
+      /^\[(?:header|title|标题|卷名|幕名|章节)\|([^\]]+)\]$/i,
+    );
+    if (headerMatch) {
+      const candidate = headerMatch[1].trim();
+      if (candidate && !subtitle) {
+        subtitle = candidate;
+      }
+      continue;
+    }
+
+    const optionMatch = line.match(
+      /^\[(?:option|opt|选项)\s*(\d+)\|([^|\]]+)(?:\|([^\]]+))?\]$/i,
+    );
+    if (optionMatch) {
+      const idx = optionMatch[1];
+      const label = optionMatch[2].trim();
+      const desc = (optionMatch[3] ?? '').trim();
+      formattedLines.push(desc ? `${idx}. ${label}：${desc}` : `${idx}. ${label}`);
+      continue;
+    }
+
+    const kvMatch = line.match(/^\[([^|\]]{1,24})\|([^\]]+)\]$/);
+    if (kvMatch) {
+      const key = kvMatch[1].trim();
+      const val = kvMatch[2]
+        .split('|')
+        .map((part) => part.trim())
+        .filter(Boolean)
+        .join(' · ');
+      formattedLines.push(val ? `${key}：${val}` : key);
+      continue;
+    }
+
+    formattedLines.push(line);
+  }
+
+  while (formattedLines.length > 0 && formattedLines[formattedLines.length - 1] === '') {
+    formattedLines.pop();
+  }
+
+  const content = formattedLines.join('\n').trim();
+  if (!content) return null;
+
+  const bareContent = content.replace(/^[【\[（(《「\s]+|[】\]）)》」\s]+$/g, '').trim();
+  if (bareContent === baseTitle && !subtitle) {
+    return null;
+  }
+
+  const titleBase = subtitle ? `${baseTitle} · ${subtitle}` : baseTitle;
+  return {
+    title: isStreamingSuffix ? `${titleBase}（生成中…）` : titleBase,
+    content,
+  };
+}
+
+function stripTagTrailingOpen(source: string, tag: string): string {
+  const openTail = new RegExp(`<${escapeRegExp(tag)}(?:\\s[^>]*)?>[\\s\\S]*$`, 'i');
+  return source.replace(openTail, '');
+}
+
+function foldTagTrailingOpen(
+  source: string,
+  tag: string,
+  baseTitle: string,
+  isStreaming: boolean,
+  makeSentinel: (title: string, body: string) => string,
+): string {
+  const openTail = new RegExp(`<${escapeRegExp(tag)}(?:\\s[^>]*)?>([\\s\\S]*)$`, 'i');
+  const tailMatch = source.match(openTail);
+  if (!tailMatch) return source;
+  const formatted = formatAuxiliaryBlock(baseTitle, tailMatch[1], isStreaming);
+  const replacement = formatted ? `\n${makeSentinel(formatted.title, formatted.content)}\n` : '';
+  return source.replace(openTail, replacement);
+}
+
 export function applyPromptRegexScripts(params: {
   text: string;
   scripts?: CharacterRegexScript[];
@@ -301,32 +549,19 @@ export function formatMessageForDisplay(params: {
       if (regex) {
         working = runRegexReplacement(working, regex, '', script.trimStrings, charName, userName);
       }
-      if (isStreaming) {
-        const tag = extractPairedTagName(script.findRegex);
-        if (tag) {
-          const openTail = new RegExp(`<${escapeRegExp(tag)}>[\\s\\S]*$`, 'i');
-          working = working.replace(openTail, '');
-        }
+      const tag = extractPairedTagName(script.findRegex);
+      if (tag) {
+        working = stripTagTrailingOpen(working, tag);
       }
       continue;
     }
 
     if (isCollapsibleScript(script)) {
       working = applyCollapsibleMatch(script, working);
-      if (isStreaming) {
-        const tag = extractPairedTagName(script.findRegex);
-        if (tag) {
-          const openTail = new RegExp(`<${escapeRegExp(tag)}>([\\s\\S]*)$`, 'i');
-          const tailMatch = working.match(openTail);
-          if (tailMatch) {
-            const title = extractDisclosureTitle(script.replaceString, script.scriptName);
-            const partialBody = tailMatch[1].replace(/<!--[\s\S]*?-->/g, '').trim();
-            const replacement = partialBody
-              ? `\n${makeSentinel(`${title}（生成中…）`, partialBody)}\n`
-              : '';
-            working = working.replace(openTail, replacement);
-          }
-        }
+      const tag = extractPairedTagName(script.findRegex);
+      if (tag) {
+        const title = extractDisclosureTitle(script.replaceString, script.scriptName);
+        working = foldTagTrailingOpen(working, tag, title, isStreaming, makeSentinel);
       }
       continue;
     }
@@ -350,9 +585,19 @@ export function formatMessageForDisplay(params: {
     if (isScriptEligibleForMessage(script, isUser, isSystem, depth, 'display', false)) continue;
     if (!isScriptEligibleForMessage(script, isUser, isSystem, depth, 'display', true)) continue;
     working = applyCollapsibleMatch(script, working);
+    const tag = extractPairedTagName(script.findRegex);
+    if (tag) {
+      const title = extractDisclosureTitle(script.replaceString, script.scriptName);
+      working = foldTagTrailingOpen(working, tag, title, isStreaming, makeSentinel);
+    }
   }
 
-  // Pass 3: generic <details> blocks, HTML comments, and invisible structural wrappers
+  // Pass 3: unwrap outer containers, strip comments, and fold/hide all auxiliary XML blocks
+  working = working
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<!--[\s\S]*$/g, '')
+    .replace(STORY_WRAPPER_TAGS_RE, '');
+
   working = working.replace(/<details\b[^>]*>([\s\S]*?)<\/details>/gi, (_full, inner: string) => {
     const titleMatch = inner.match(/<summary\b[^>]*>([\s\S]*?)<\/summary>/i);
     const rawTitle = titleMatch
@@ -366,9 +611,55 @@ export function formatMessageForDisplay(params: {
     return `\n${makeSentinel(title, body)}\n`;
   });
 
-  working = working
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<\/?(?:story_scene|opening|status_format)\b[^>]*>/gi, '');
+  if (!isUser && !isSystem) {
+    const pairedCustomTagRe =
+      /<([a-zA-Z_\u4e00-\u9fff][a-zA-Z0-9_\u4e00-\u9fff-]{1,48})(?:\s[^>]*)?>([\s\S]*?)<\/\1>\s*/gi;
+
+    for (let pass = 0; pass < 3; pass++) {
+      let replaced = false;
+      working = working.replace(pairedCustomTagRe, (full, tag: string, inner: string) => {
+        const lower = tag.toLowerCase();
+        if (STANDARD_HTML_TAGS.has(lower)) {
+          return full;
+        }
+        replaced = true;
+        if (isHiddenAuxiliaryTag(tag)) {
+          return '';
+        }
+        const baseTitle = resolveAuxiliaryTitle(tag);
+        const formatted = formatAuxiliaryBlock(baseTitle, inner);
+        if (!formatted) return '';
+        return `\n${makeSentinel(formatted.title, formatted.content)}\n`;
+      });
+      if (!replaced) break;
+    }
+
+    const openTags = Array.from(
+      working.matchAll(
+        /<([a-zA-Z_\u4e00-\u9fff][a-zA-Z0-9_\u4e00-\u9fff-]{1,48})(?:\s[^>]*)?>/g,
+      ),
+    );
+    for (let i = openTags.length - 1; i >= 0; i--) {
+      const m = openTags[i];
+      const tag = m[1];
+      const lower = tag.toLowerCase();
+      if (STANDARD_HTML_TAGS.has(lower)) continue;
+      if (isHiddenAuxiliaryTag(tag)) {
+        working = stripTagTrailingOpen(working, tag);
+        break;
+      }
+      if (AUXILIARY_DISCLOSURE_TITLES[lower] || TRAILING_PANEL_TAG_RE.test(lower)) {
+        working = foldTagTrailingOpen(
+          working,
+          tag,
+          resolveAuxiliaryTitle(tag),
+          isStreaming,
+          makeSentinel,
+        );
+        break;
+      }
+    }
+  }
 
   const parts = working.split(/(\uE000DISC_\d+\uE001)/g);
   const rawSegments: MessageDisplaySegment[] = [];

@@ -6495,7 +6495,7 @@ dependencies = [
 
 [[package]]
 name = "tauritavern"
-version = "1.0.6"
+version = "1.0.7"
 dependencies = [
  "async-trait",
  "base64 0.23.1",

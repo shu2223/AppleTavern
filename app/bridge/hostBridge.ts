@@ -308,7 +308,7 @@ export function extractClientVersion(raw: unknown): string {
       return rec.pkgVersion.trim();
     }
   }
-  return '1.0.6';
+  return '1.0.7';
 }
 
 async function commitBytes(
@@ -821,8 +821,15 @@ export const hostBridge = {
         available_chat_completion_sources?: string[];
         characters?: RawCharacterDto[];
       }>('get_bootstrap_metadata'),
-      invoke<RawCharacterDto[]>('get_all_characters', { shallow: false }).catch(() => null),
-      invoke<unknown>('get_client_version').catch(() => '1.0.6'),
+      invoke<RawCharacterDto[]>('get_all_characters', { shallow: false }).catch((err) => {
+        recordDebugLog(
+          'error',
+          'ipc.characters',
+          `get_all_characters failed: ${formatHostError(err, 'unknown error')}`,
+        );
+        return null;
+      }),
+      invoke<unknown>('get_client_version').catch(() => '1.0.7'),
       loadSettingsEnvelope(),
       invoke<string[]>('list_presets', { apiId: 'openai' }).catch((): string[] => []),
       invoke<unknown>('list_world_info').catch((): unknown => []),
@@ -1832,9 +1839,9 @@ export const hostBridge = {
     if (!isTauriRuntime()) {
       return {
         hasUpdate: false,
-        currentVersion: '1.0.6',
-        latestVersion: '1.0.6',
-        releaseName: '苹果酒馆 v1.0.6',
+        currentVersion: '1.0.7',
+        latestVersion: '1.0.7',
+        releaseName: '苹果酒馆 v1.0.7',
         releaseNotes: '当前为预览模式，正式包内会直接连接发布仓库拉取最新苹果安装包。',
         htmlUrl: 'https://github.com/shu2223/AppleTavern/releases/latest',
       };
@@ -1911,7 +1918,7 @@ export const hostBridge = {
       meta: {
         exportedAt: new Date().toISOString(),
         mode: 'browser-preview',
-        version: context?.version ?? '1.0.6',
+        version: context?.version ?? '1.0.7',
       },
       llmConfig: {
         activeConnectionId: activeId,

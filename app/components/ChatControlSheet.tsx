@@ -5,6 +5,7 @@ import { BranchIcon, CheckIcon, ChevronRightIcon, PhotoIcon, PlusIcon, ShareIcon
 import { PresetsSheet } from '../components/PresetsSheet.tsx';
 import { WorldInfoSheet } from '../components/WorldInfoSheet.tsx';
 import { formatTimeShort } from '../domain/chatSerializer.ts';
+import { formatMessageForDisplay } from '../domain/messagePipeline.ts';
 import { extractWorldBookQuickVars, updateWorldBookQuickVar } from '../domain/nativeCodecs.ts';
 import type { CharacterCard, ChatSession } from '../domain/types.ts';
 import { useApp } from '../state/AppContext.tsx';
@@ -145,6 +146,17 @@ export function ChatControlSheet({
           {branches.map((b) => {
             const isCurrent = b.fileName === session.fileName;
             const last = b.messages[b.messages.length - 1];
+            const lastPreview = last
+              ? formatMessageForDisplay({
+                  content: last.content,
+                  scripts: character.regexScripts,
+                  isUser: last.isUser,
+                  isSystem: last.isSystem,
+                  depth: 0,
+                  charName: character.name,
+                  userName: activePersonaName,
+                }).plainText
+              : '';
             return (
               <button
                 key={b.fileName}
@@ -158,7 +170,7 @@ export function ChatControlSheet({
                 <BranchIcon size={17} style={{ color: 'var(--apple-blue)', flexShrink: 0 }} />
                 <div className="inset-row-body">
                   <div className="inset-row-title">
-                    {last?.content?.slice(0, 26) || '空对话分支'}
+                    {lastPreview.slice(0, 26) || '空对话分支'}
                   </div>
                   <div className="inset-row-subtitle tabular-nums">
                     {b.messages.length} 条消息 · {formatTimeShort(b.createDate)}

@@ -85,7 +85,7 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
-  const [version, setVersion] = useState('1.0.6');
+  const [version, setVersion] = useState('1.0.7');
   const [activeTab, setActiveTab] = useState<RootTab>('chats');
   const [preferences, setPreferences] = useState<AppPreferences>(DEFAULT_APP_PREFERENCES);
   const [characters, setCharacters] = useState<CharacterCard[]>([]);

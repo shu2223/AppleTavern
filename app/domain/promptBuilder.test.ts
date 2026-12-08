@@ -595,4 +595,125 @@ test('formatMessageForDisplay hides checks, folds disclosure blocks cleanly, and
     userName: '林深',
   });
   assert.equal(prunedAtDepth4.includes('<timeline_engine>'), false);
+
+  // Completed truncated/cancelled reply with unclosed auxiliary tags never leaks raw tags
+  const truncated = formatMessageForDisplay({
+    content: [
+      '<character_status>',
+      '【当前互动角色】',
+      '</character_status>',
+      '<canon_interceptor>',
+      '# [世界观一致性校验]',
+      '现实常识校舍。',
+      '</canon_interceptor>',
+      '教室后排传来粉笔落地的轻响。',
+      '<appearance_check>',
+      '黑发齐肩',
+    ].join('\n'),
+    scripts,
+    isUser: false,
+    isSystem: false,
+    depth: 0,
+    charName: '露娜',
+    userName: '林深',
+    isStreaming: false,
+  });
+  assert.equal(truncated.plainText, '教室后排传来粉笔落地的轻响。');
+  assert.equal(truncated.segments.some((s) => s.kind === 'disclosure'), false);
+
+  // Fallback without regex scripts still folds panel/thought blocks and hides interceptor blocks
+  const fallback = formatMessageForDisplay({
+    content: [
+      '<thinking>内心推演步骤</thinking>',
+      '<canon_interceptor>校验内容</canon_interceptor>',
+      '<character_status>\n【当前互动角色】\n</character_status>',
+      '走廊尽头的风铃轻轻晃了一下。',
+      '<status>\n当前地点：走廊\n心情：平静\n</status>',
+      '<character_status>',
+      '小林 · 正常交流',
+    ].join('\n'),
+    scripts: [],
+    isUser: false,
+    isSystem: false,
+    depth: 0,
+    charName: '露娜',
+    userName: '林深',
+  });
+  assert.equal(fallback.plainText, '走廊尽头的风铃轻轻晃了一下。');
+  const disclosureTitles = fallback.segments
+    .filter((s) => s.kind === 'disclosure')
+    .map((s) => s.title);
+  assert.deepEqual(disclosureTitles, ['当前状态', '当前互动角色']);
+
+  // Preset auxiliary panels (<choice_panel>, <ink_scroll_summary>, custom tags) fold cleanly without leaking markup
+  const presetReply = formatMessageForDisplay({
+    content: [
+      '<b>清晨</b>，林晚站在巷口早点摊前，好像还在等什么。',
+      '',
+      '<choice_panel>',
+      '[Header|巷口晨光]',
+      '[Option1|顺势接过|伸手接过那碗豆浆，道一声谢，往矮桌边挪过去]',
+      '[Option2|推辞一句|摆摆手说不用，让她自己留着中午喝]',
+      '</choice_panel>',
+      '',
+      '<ink_scroll_summary>',
+      '<nav_bar>',
+      '[卷名|巷口晨事]',
+      '[时辰|初夏清晨]',
+      '[地界|巷口早点摊]',
+      '</nav_bar>',
+      '<summary_body>',
+      '[摘要|五月十八日清晨，林晚把多出的豆浆递给同楼熟人。]',
+      '[落款|晨光记]',
+      '</summary_body>',
+      '</ink_scroll_summary>',
+      '',
+      '<custom_note_panel>\n额外提示内容\n</custom_note_panel>',
+    ].join('\n'),
+    scripts: [],
+    isUser: false,
+    isSystem: false,
+    depth: 0,
+    charName: '林晚',
+    userName: '我',
+  });
+  assert.equal(presetReply.plainText, '<b>清晨</b>，林晚站在巷口早点摊前，好像还在等什么。');
+  const presetDisclosures = presetReply.segments.filter((s) => s.kind === 'disclosure');
+  assert.deepEqual(
+    presetDisclosures.map((s) => s.title),
+    ['行动选项 · 巷口晨光', '剧情摘要 · 巷口晨事', '辅助面板'],
+  );
+  assert.equal(presetDisclosures[0].content.includes('1. 顺势接过：伸手接过那碗豆浆'), true);
+  assert.equal(presetDisclosures[1].content.includes('时辰：初夏清晨'), true);
+  assert.equal(presetDisclosures[1].content.includes('摘要：五月十八日清晨'), true);
+
+  // Trailing unclosed panel after standard inline HTML hides header-only draft and folds once options stream in
+  const unclosedHeaderOnly = formatMessageForDisplay({
+    content: '<b>林晚</b>轻声开口。\n<choice_panel>\n[Header|待选]',
+    scripts: [],
+    isUser: false,
+    isSystem: false,
+    depth: 0,
+    charName: '林晚',
+    userName: '我',
+    isStreaming: true,
+  });
+  assert.equal(unclosedHeaderOnly.plainText, '<b>林晚</b>轻声开口。');
+  assert.equal(unclosedHeaderOnly.segments.length, 1);
+
+  const unclosedAfterHtml = formatMessageForDisplay({
+    content: '<b>林晚</b>轻声开口。\n<choice_panel>\n[Header|待选]\n[Option1|顺势接过|伸手接过]',
+    scripts: [],
+    isUser: false,
+    isSystem: false,
+    depth: 0,
+    charName: '林晚',
+    userName: '我',
+    isStreaming: true,
+  });
+  assert.equal(unclosedAfterHtml.plainText, '<b>林晚</b>轻声开口。');
+  assert.equal(unclosedAfterHtml.segments[1].kind, 'disclosure');
+  if (unclosedAfterHtml.segments[1].kind === 'disclosure') {
+    assert.equal(unclosedAfterHtml.segments[1].title, '行动选项 · 待选（生成中…）');
+  }
 });
