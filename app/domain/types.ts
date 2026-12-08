@@ -9,12 +9,27 @@ export interface CharacterCard {
   scenario: string;
   firstMessage: string;
   alternateGreetings: string[];
+  mesExample: string;
   systemPrompt: string;
+  postHistoryInstructions: string;
   fav: boolean;
   linkedWorldBook: string;
   avatarUrl: string;
   dateLastChat: number;
   rawCardJson?: string;
+}
+
+export interface CharacterLorebookDecision {
+  world: string;
+  target: string;
+  canUpdate: boolean;
+  token: string;
+}
+
+export interface CharacterImportResult {
+  character: CharacterCard;
+  linkedLorebook?: string;
+  lorebookDecision?: CharacterLorebookDecision;
 }
 
 export interface ChatMessageExtra {
@@ -71,27 +86,82 @@ export interface PersonaItem {
   isDefault: boolean;
 }
 
+export type WorldBookPosition = 0 | 1 | 2 | 3 | 4 | 5 | 6;
+export type WorldBookRole = 0 | 1 | 2;
+
 export interface WorldBookEntry {
   uid: string;
+  comment: string;
   keys: string[];
+  secondaryKeys: string[];
+  selective: boolean;
+  selectiveLogic: number; // 0=AND_ANY, 1=NOT_ALL, 2=NOT_ANY, 3=AND_ALL
   content: string;
   constant: boolean;
   enabled: boolean;
+  order: number;
+  position: WorldBookPosition;
+  depth: number;
+  role: WorldBookRole;
+  probability: number;
+  useProbability: boolean;
+  scanDepth: number | null;
+  caseSensitive: boolean | null;
+  matchWholeWords: boolean | null;
+  rawEntry?: Record<string, unknown>;
 }
 
 export interface WorldBook {
   name: string;
   enabled: boolean;
   entries: WorldBookEntry[];
+  rawBook?: Record<string, unknown>;
+}
+
+export type PromptRole = 'system' | 'user' | 'assistant';
+export type PromptInjectionPosition = 0 | 1;
+
+export interface PresetPromptItem {
+  identifier: string;
+  name: string;
+  role: PromptRole;
+  content: string;
+  enabled: boolean;
+  marker: boolean;
+  systemPrompt: boolean;
+  injectionPosition: PromptInjectionPosition;
+  injectionDepth: number;
+  injectionOrder: number;
+  forbidOverrides?: boolean;
+  raw?: Record<string, unknown>;
 }
 
 export interface DialoguePreset {
   name: string;
-  systemPrompt: string;
+  isDefault: boolean;
   temperature: number;
   maxTokens: number;
-  contextTurns: number;
-  isDefault: boolean;
+  maxContext: number;
+  topP: number;
+  topK: number;
+  minP: number;
+  topA: number;
+  frequencyPenalty: number;
+  presencePenalty: number;
+  repetitionPenalty: number;
+  seed: number;
+  stream: boolean;
+  reasoningEffort: string;
+  stopStrings: string[];
+  squashSystemMessages: boolean;
+  assistantPrefill: string;
+  continueNudgePrompt: string;
+  wiFormat: string;
+  scenarioFormat: string;
+  personalityFormat: string;
+  customIncludeBody: string;
+  customExcludeBody: string;
+  prompts: PresetPromptItem[];
   rawJson?: Record<string, unknown>;
 }
 

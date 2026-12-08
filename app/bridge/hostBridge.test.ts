@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { hostBridge } from './hostBridge.ts';
+import { createDefaultDialoguePreset } from '../domain/nativeCodecs.ts';
+import { buildChatCompletionRequestDto, hostBridge } from './hostBridge.ts';
 
 interface RecordedCall {
   cmd: string;
@@ -87,7 +88,7 @@ test('loadInitialData normalizes VersionInfo, settings envelope, presets, world 
         return {
           agent: 'SillyTavern:1.19.1:TauriTavern',
           pkgVersion: '1.19.1',
-          tauriVersion: '1.0.3',
+          tauriVersion: '1.0.4',
           gitRevision: null,
           gitBranch: null,
           defaultUpdateChannel: 'stable',
@@ -191,7 +192,7 @@ test('loadInitialData normalizes VersionInfo, settings envelope, presets, world 
   try {
     const data = await hostBridge.loadInitialData();
     assert.equal(typeof data.version, 'string');
-    assert.equal(data.version, '1.0.3');
+    assert.equal(data.version, '1.0.4');
     assert.equal(data.preferences.theme, 'dark');
     assert.equal(data.preferences.connectionModels['openai-main'], 'gpt-4.1-mini');
     assert.deepEqual(data.preferences.pinnedChats, [
@@ -209,7 +210,8 @@ test('loadInitialData normalizes VersionInfo, settings envelope, presets, world 
     assert.equal(data.worldBooks[0].entries[0].content, '大吉岭红茶');
 
     assert.equal(data.presets[0].name, '日常细腻');
-    assert.equal(data.presets[0].systemPrompt, '保持真实自然口吻');
+    const mainPrompt = data.presets[0].prompts.find((p) => p.identifier === 'main');
+    assert.equal(mainPrompt?.content, '保持真实自然口吻');
     assert.equal(data.presets[0].maxTokens, 1800);
 
     assert.equal(data.personas.length, 2);
@@ -302,7 +304,28 @@ test('saveWorldBook commits { name, data: { entries } } with empty begin args', 
     await hostBridge.saveWorldBook({
       name: '魔法学院',
       enabled: true,
-      entries: [{ uid: 'e1', keys: ['魔杖'], content: '冬青木魔杖', constant: false, enabled: true }],
+      entries: [
+        {
+          uid: 'e1',
+          comment: '',
+          keys: ['魔杖'],
+          secondaryKeys: [],
+          selective: true,
+          selectiveLogic: 0,
+          content: '冬青木魔杖',
+          constant: false,
+          enabled: true,
+          order: 100,
+          position: 0,
+          depth: 4,
+          role: 0,
+          probability: 100,
+          useProbability: true,
+          scanDepth: null,
+          caseSensitive: null,
+          matchWholeWords: null,
+        },
+      ],
     });
     const parsed = JSON.parse(committedPayload);
     assert.equal(parsed.name, '魔法学院');
@@ -370,7 +393,7 @@ test('saveConnection stores string secretId from write_secret and emits strict L
   }
 });
 
-test('saveChat, deleteCharacter, and importCharacterFromPicker conform to Rust DTO contracts', async () => {
+test('saveChat, deleteCharacter, and importCharactersFromPicker conform to Rust DTO contracts', async () => {
   const mock = withMockTauri((cmd, args, options) => {
     switch (cmd) {
       case 'begin_chat_commit':
@@ -389,11 +412,11 @@ test('saveChat, deleteCharacter, and importCharacterFromPicker conform to Rust D
         assert.deepEqual(args, { dto: { name: 'Seraphina', delete_chats: true } });
         return null;
       case 'pick_import_files':
-        assert.deepEqual(args, { kind: 'character-card', multiple: false });
+        assert.deepEqual(args, { kind: 'character-card', multiple: true });
         return [{ path: '/tmp/staged/card.png', name: 'card.png' }];
       case 'import_character':
         assert.deepEqual(args, {
-          dto: { file_path: '/tmp/staged/card.png', preserve_file_name: 'card.png' },
+          dto: { file_path: '/tmp/staged/card.png', preserve_file_name: null },
         });
         return {
           character: {
@@ -405,6 +428,13 @@ test('saveChat, deleteCharacter, and importCharacterFromPicker conform to Rust D
             avatar: 'card.png',
             fav: false,
             date_last_chat: 0,
+          },
+          lorebook: {
+            status: 'linked',
+            world: '角色自带世界书',
+            previous: '',
+            created: true,
+            updated: false,
           },
         };
       default:
@@ -424,12 +454,118 @@ test('saveChat, deleteCharacter, and importCharacterFromPicker conform to Rust D
       rawMetadata: {},
     });
     await hostBridge.deleteCharacter('Seraphina.png');
-    const imported = await hostBridge.importCharacterFromPicker();
-    assert.equal(imported?.id, 'card');
-    assert.equal(imported?.name, '新角色');
+    const imported = await hostBridge.importCharactersFromPicker();
+    assert.equal(imported.length, 1);
+    assert.equal(imported[0].character.id, 'card');
+    assert.equal(imported[0].character.name, '新角色');
+    assert.equal(imported[0].linkedLorebook, '角色自带世界书');
   } finally {
     mock.restore();
   }
+});
+
+test('importCharactersFromFiles stages PNG bytes, invokes import_character, and discards staged file', async () => {
+  const pngHeader = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+  const stagedFile = new File([pngHeader], 'IMG_001.PNG', { type: 'image/png' });
+  let discarded = false;
+
+  const mock = withMockTauri((cmd, args) => {
+    switch (cmd) {
+      case 'stage_file_begin':
+        assert.equal((args as { dto: { kind: string; preferred_extension: string } }).dto.kind, 'character-card');
+        assert.equal((args as { dto: { preferred_extension: string } }).dto.preferred_extension, 'png');
+        return { file_path: '/tmp/staged/import.png', chunk_size: 65536 };
+      case 'stage_file_chunk':
+        return (args as Uint8Array).byteLength;
+      case 'stage_file_finish':
+        return { file_path: '/tmp/staged/import.png', size: pngHeader.byteLength };
+      case 'import_character':
+        assert.deepEqual(args, {
+          dto: { file_path: '/tmp/staged/import.png', preserve_file_name: null },
+        });
+        return {
+          character: {
+            name: '图卡角色',
+            description: '',
+            personality: '',
+            scenario: '',
+            first_mes: '你好',
+            avatar: '图卡角色.png',
+            fav: false,
+            date_last_chat: 0,
+          },
+          lorebook: { status: 'none' },
+        };
+      case 'stage_file_discard':
+        discarded = true;
+        return null;
+      default:
+        throw new Error(`Unexpected command: ${cmd}`);
+    }
+  });
+
+  try {
+    const imported = await hostBridge.importCharactersFromFiles([stagedFile]);
+    assert.equal(imported.length, 1);
+    assert.equal(imported[0].character.name, '图卡角色');
+    assert.equal(discarded, true);
+  } finally {
+    mock.restore();
+  }
+});
+
+test('buildChatCompletionRequestDto forwards active sampling parameters and omits inactive defaults', () => {
+  const basePreset = createDefaultDialoguePreset('test', true);
+  const conn = {
+    id: 'openai-main',
+    name: 'OpenAI',
+    source: 'openai' as const,
+    model: 'gpt-4o',
+    isActive: true,
+  };
+
+  const defaultDto = buildChatCompletionRequestDto({
+    connection: conn,
+    preset: basePreset,
+    messages: [],
+  });
+  assert.equal(defaultDto.top_p, undefined);
+  assert.equal(defaultDto.top_k, undefined);
+  assert.equal(defaultDto.min_p, undefined);
+  assert.equal(defaultDto.seed, undefined);
+
+  const tunedDto = buildChatCompletionRequestDto({
+    connection: conn,
+    preset: {
+      ...basePreset,
+      temperature: 0.7,
+      topP: 0.9,
+      topK: 40,
+      minP: 0.05,
+      topA: 0.2,
+      frequencyPenalty: 0.3,
+      presencePenalty: -0.2,
+      repetitionPenalty: 1.15,
+      seed: 123,
+      stopStrings: ['END'],
+      reasoningEffort: 'medium',
+      customIncludeBody: '{"foo":1}',
+    },
+    messages: [],
+  });
+
+  assert.equal(tunedDto.temperature, 0.7);
+  assert.equal(tunedDto.top_p, 0.9);
+  assert.equal(tunedDto.top_k, 40);
+  assert.equal(tunedDto.min_p, 0.05);
+  assert.equal(tunedDto.top_a, 0.2);
+  assert.equal(tunedDto.frequency_penalty, 0.3);
+  assert.equal(tunedDto.presence_penalty, -0.2);
+  assert.equal(tunedDto.repetition_penalty, 1.15);
+  assert.equal(tunedDto.seed, 123);
+  assert.deepEqual(tunedDto.stop, ['END']);
+  assert.equal(tunedDto.reasoning_effort, 'medium');
+  assert.equal(tunedDto.custom_include_body, '{"foo":1}');
 });
 
 test('getChat preserves explicit empty worldBooks override vs inherited undefined', async () => {

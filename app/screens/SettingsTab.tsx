@@ -125,7 +125,7 @@ export function SettingsTab() {
     }
   };
 
-  const displayVersion = typeof version === 'string' && version ? version : '1.0.3';
+  const displayVersion = typeof version === 'string' && version ? version : '1.0.4';
   const safeFontScaleIndex = Math.min(4, Math.max(0, Math.round(preferences.fontScaleIndex ?? 2)));
 
   return (

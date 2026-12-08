@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { formatHostError, hostBridge } from '../bridge/hostBridge.ts';
 import { AppleSwitch, Avatar, DetentSheet } from '../components/ApplePrimitives.tsx';
-import { BranchIcon, CheckIcon, PhotoIcon, PlusIcon, ShareIcon } from '../components/Icons.tsx';
+import { BranchIcon, CheckIcon, PhotoIcon, PlusIcon, ShareIcon, SlidersIcon } from '../components/Icons.tsx';
+import { PresetsSheet } from '../components/PresetsSheet.tsx';
 import { formatTimeShort } from '../domain/chatSerializer.ts';
 import type { CharacterCard, ChatSession } from '../domain/types.ts';
 import { useApp } from '../state/AppContext.tsx';
@@ -25,6 +26,7 @@ export function ChatControlSheet({
 }) {
   const { personas, worldBooks, presets, preferences, showToast } = useApp();
   const [branches, setBranches] = useState<ChatSession[]>([]);
+  const [presetEditorOpen, setPresetEditorOpen] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -42,7 +44,12 @@ export function ChatControlSheet({
 
   const activePresetName = session.presetName || preferences.activePresetName || presets[0]?.name || '';
 
-  const activeWorldSet = new Set(session.worldBooks ?? preferences.enabledWorldBooks);
+  const activeWorldSet = new Set(
+    session.worldBooks ?? [
+      ...preferences.enabledWorldBooks,
+      ...(character.linkedWorldBook ? [character.linkedWorldBook] : []),
+    ],
+  );
 
   const handlePickWallpaper = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -169,7 +176,10 @@ export function ChatControlSheet({
               return (
                 <div key={wb.name} className="inset-row static">
                   <div className="inset-row-body">
-                    <div className="inset-row-title">{wb.name}</div>
+                    <div className="inset-row-title">
+                      {wb.name}
+                      {wb.name === character.linkedWorldBook ? '（角色绑定）' : ''}
+                    </div>
                     <div className="inset-row-subtitle">{wb.entries.length} 条设定</div>
                   </div>
                   <AppleSwitch
@@ -196,6 +206,7 @@ export function ChatControlSheet({
           <div className="inset-row static">
             <select
               className="apple-field-select"
+              style={{ flex: 1 }}
               value={activePresetName}
               onChange={(e) => {
                 void onUpdateSession({ ...session, presetName: e.target.value });
@@ -208,6 +219,15 @@ export function ChatControlSheet({
                 </option>
               ))}
             </select>
+            <button
+              type="button"
+              className="apple-btn-plain"
+              style={{ fontSize: 14, flexShrink: 0 }}
+              onClick={() => setPresetEditorOpen(true)}
+            >
+              <SlidersIcon size={15} />
+              调参
+            </button>
           </div>
         </div>
       </div>
@@ -252,6 +272,12 @@ export function ChatControlSheet({
           </button>
         </div>
       </div>
+
+      <PresetsSheet
+        open={presetEditorOpen}
+        initialPresetName={activePresetName}
+        onClose={() => setPresetEditorOpen(false)}
+      />
     </DetentSheet>
   );
 }

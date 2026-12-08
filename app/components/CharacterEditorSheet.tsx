@@ -22,6 +22,9 @@ export function CharacterEditorSheet({
   const [scenario, setScenario] = useState('');
   const [firstMessage, setFirstMessage] = useState('');
   const [altGreeting, setAltGreeting] = useState('');
+  const [mesExample, setMesExample] = useState('');
+  const [systemPrompt, setSystemPrompt] = useState('');
+  const [postHistoryInstructions, setPostHistoryInstructions] = useState('');
   const [linkedWorldBook, setLinkedWorldBook] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -34,6 +37,9 @@ export function CharacterEditorSheet({
     setScenario(character?.scenario ?? '');
     setFirstMessage(character?.firstMessage ?? '');
     setAltGreeting(character?.alternateGreetings?.[0] ?? '');
+    setMesExample(character?.mesExample ?? '');
+    setSystemPrompt(character?.systemPrompt ?? '');
+    setPostHistoryInstructions(character?.postHistoryInstructions ?? '');
     setLinkedWorldBook(character?.linkedWorldBook ?? '');
   }, [character, open]);
 
@@ -57,7 +63,9 @@ export function CharacterEditorSheet({
         scenario: scenario.trim(),
         firstMessage: firstMessage.trim(),
         alternateGreetings: nextAltGreetings,
-        systemPrompt: character?.systemPrompt ?? '',
+        mesExample: mesExample.trim(),
+        systemPrompt: systemPrompt.trim(),
+        postHistoryInstructions: postHistoryInstructions.trim(),
         fav: character?.fav ?? false,
         linkedWorldBook,
         avatarUrl: character?.avatarUrl ?? '',
@@ -206,6 +214,48 @@ export function CharacterEditorSheet({
                   </option>
                 ))}
               </select>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="inset-section">
+        <div className="inset-section-title">进阶角色指令</div>
+        <div className="inset-group">
+          <div className="inset-row static">
+            <div className="inset-row-body">
+              <label className="apple-field-label">对话示例（原版示例对话格式）</label>
+              <textarea
+                className="apple-field-textarea"
+                style={{ minHeight: 84 }}
+                value={mesExample}
+                onChange={(e) => setMesExample(e.target.value)}
+                placeholder="<START>&#10;{{user}}: ...&#10;{{char}}: ..."
+              />
+            </div>
+          </div>
+          <div className="inset-row static">
+            <div className="inset-row-body">
+              <label className="apple-field-label">角色专属主指令（可选）</label>
+              <textarea
+                className="apple-field-textarea"
+                style={{ minHeight: 72 }}
+                value={systemPrompt}
+                onChange={(e) => setSystemPrompt(e.target.value)}
+                placeholder="填写后会替换或补充预设的主系统提示词"
+              />
+            </div>
+          </div>
+          <div className="inset-row static">
+            <div className="inset-row-body">
+              <label className="apple-field-label">历史对话后置指令（可选）</label>
+              <textarea
+                className="apple-field-textarea"
+                style={{ minHeight: 72 }}
+                value={postHistoryInstructions}
+                onChange={(e) => setPostHistoryInstructions(e.target.value)}
+                placeholder="追加在聊天记录末尾的重点叮嘱"
+              />
             </div>
           </div>
         </div>

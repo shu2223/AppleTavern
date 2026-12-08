@@ -248,3 +248,28 @@ export function ShieldIcon(props: IconProps) {
     </Svg>
   );
 }
+
+export function ImportIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+      <path d="M12 3v12M7.5 10.5 12 15l4.5-4.5" />
+    </Svg>
+  );
+}
+
+export function ChevronUpIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="m18 15-6-6-6 6" />
+    </Svg>
+  );
+}
+
+export function ChevronDownIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="m6 9 6 6 6-6" />
+    </Svg>
+  );
+}

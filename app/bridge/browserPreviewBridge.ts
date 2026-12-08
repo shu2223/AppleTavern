@@ -1,7 +1,15 @@
 import { createMessageId, serializeChatToJsonl } from '../domain/chatSerializer.ts';
+import {
+  createDefaultDialoguePreset,
+  createDefaultWorldBookEntry,
+  parseCharacterCardBytesForPreview,
+  parsePresetFromRaw,
+  parseWorldBookJson,
+} from '../domain/nativeCodecs.ts';
 import type {
   AppPreferences,
   CharacterCard,
+  CharacterImportResult,
   ChatSession,
   ChatSummary,
   DialoguePreset,
@@ -34,7 +42,9 @@ function makeDefaultPreviewStore(): PreviewStore {
     scenario: '深秋雨夜，店门上的铜铃轻轻响了一声。',
     firstMessage: '外面的雨还没停呢。先把伞放在门边吧，我刚煮好一壶大吉岭，要来一杯吗？',
     alternateGreetings: ['今晚书店很安静，只有雨声和壁炉里的木柴声。想聊点什么，还是随便挑一本书看？'],
+    mesExample: '',
     systemPrompt: '',
+    postHistoryInstructions: '',
     fav: true,
     linkedWorldBook: '老街旧书店设定',
     avatarUrl: '',
@@ -50,7 +60,9 @@ function makeDefaultPreviewStore(): PreviewStore {
     scenario: '午夜两点，观测室的圆顶缓缓打开。',
     firstMessage: '今晚的猎户座特别清楚，我给你留了一副双筒望远镜，上来一起看吗？',
     alternateGreetings: [],
+    mesExample: '',
     systemPrompt: '',
+    postHistoryInstructions: '',
     fav: false,
     linkedWorldBook: '',
     avatarUrl: '',
@@ -131,14 +143,14 @@ function makeDefaultPreviewStore(): PreviewStore {
         enabled: true,
         entries: [
           {
-            uid: 'wb-1',
+            ...createDefaultWorldBookEntry('wb-1'),
             keys: ['红茶', '大吉岭', '茶'],
             content: '书店吧台后面有一整排锡兰和大吉岭红茶罐，雨天会免费给熟客续杯。',
             constant: false,
             enabled: true,
           },
           {
-            uid: 'wb-2',
+            ...createDefaultWorldBookEntry('wb-2'),
             keys: [],
             content: '旧书店位于梧桐路 17 号，木地板踩上去会有轻微的吱呀声。',
             constant: true,
@@ -147,16 +159,7 @@ function makeDefaultPreviewStore(): PreviewStore {
         ],
       },
     ],
-    presets: [
-      {
-        name: '默认对话预设',
-        systemPrompt: '请自然、细腻地扮演 {{char}}，与 {{user}} 进行一对一沉浸式对话，保持口吻连贯真实。',
-        temperature: 0.85,
-        maxTokens: 1200,
-        contextTurns: 24,
-        isDefault: true,
-      },
-    ],
+    presets: [createDefaultDialoguePreset('默认对话预设', true)],
     connections: [
       {
         id: 'preview-openai',
@@ -170,11 +173,50 @@ function makeDefaultPreviewStore(): PreviewStore {
   };
 }
 
+function migrateStore(raw: PreviewStore): PreviewStore {
+  const activePresetName = raw.preferences?.activePresetName || '默认对话预设';
+  const presets = (raw.presets ?? []).map((p) => {
+    if (Array.isArray((p as DialoguePreset).prompts)) {
+      return { ...createDefaultDialoguePreset(p.name, p.isDefault), ...p };
+    }
+    const legacy = p as unknown as Record<string, unknown>;
+    return parsePresetFromRaw(
+      String(legacy.name || '默认对话预设'),
+      {
+        system_prompt: legacy.systemPrompt ?? '',
+        temperature: legacy.temperature ?? 0.85,
+        openai_max_tokens: legacy.maxTokens ?? 1200,
+        openai_max_context:
+          typeof legacy.contextTurns === 'number' ? legacy.contextTurns * 256 : 16384,
+      },
+      activePresetName,
+    );
+  });
+  const characters = (raw.characters ?? []).map((c) => ({
+    ...c,
+    mesExample: c.mesExample ?? '',
+    postHistoryInstructions: c.postHistoryInstructions ?? '',
+  }));
+  const worldBooks = (raw.worldBooks ?? []).map((wb) => ({
+    ...wb,
+    entries: (wb.entries ?? []).map((e) => ({
+      ...createDefaultWorldBookEntry(e.uid),
+      ...e,
+    })),
+  }));
+  return {
+    ...raw,
+    presets: presets.length > 0 ? presets : [createDefaultDialoguePreset('默认对话预设', true)],
+    characters,
+    worldBooks,
+  };
+}
+
 function loadStore(): PreviewStore {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      return JSON.parse(raw) as PreviewStore;
+      return migrateStore(JSON.parse(raw) as PreviewStore);
     }
   } catch {
     // ignore corrupted preview cache
@@ -224,7 +266,7 @@ export const previewBridge = {
         allowEndpointOverrides: true,
         allowExternalImport: true,
       },
-      version: '1.0.3',
+      version: '1.0.4',
     };
   },
 
@@ -319,11 +361,48 @@ export const previewBridge = {
 
   async saveCharacter(card: CharacterCard): Promise<CharacterCard> {
     const store = loadStore();
-    const idx = store.characters.findIndex((c) => c.id === card.id);
-    if (idx >= 0) store.characters[idx] = card;
-    else store.characters.unshift(card);
+    const id = card.id || card.name.replace(/[^\p{L}\p{N}_-]+/gu, '_') || `char-${Date.now()}`;
+    const saved = { ...card, id };
+    const idx = store.characters.findIndex((c) => c.id === saved.id);
+    if (idx >= 0) store.characters[idx] = saved;
+    else store.characters.unshift(saved);
     saveStore(store);
-    return card;
+    return saved;
+  },
+
+  async importCharacterFromFile(file: File): Promise<CharacterImportResult> {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const card = parseCharacterCardBytesForPreview(file.name, bytes);
+    const store = loadStore();
+    const taken = new Set(store.characters.map((c) => c.id));
+    let id = card.id;
+    let suffix = 1;
+    while (taken.has(id)) {
+      id = `${card.id}${suffix}`;
+      suffix += 1;
+    }
+    const savedCard: CharacterCard = { ...card, id };
+    store.characters.unshift(savedCard);
+    saveStore(store);
+    return {
+      character: savedCard,
+      linkedLorebook: savedCard.linkedWorldBook || undefined,
+    };
+  },
+
+  async importWorldBookFromFile(file: File): Promise<string> {
+    const text = await file.text();
+    const name = file.name.replace(/\.(json|png)$/i, '').trim() || `世界书-${Date.now()}`;
+    const parsed = parseWorldBookJson(name, text, true);
+    if (parsed.entries.length === 0) {
+      throw new Error('文件中没有找到世界书条目，请确认格式');
+    }
+    const store = loadStore();
+    const idx = store.worldBooks.findIndex((b) => b.name === parsed.name);
+    if (idx >= 0) store.worldBooks[idx] = parsed;
+    else store.worldBooks.push(parsed);
+    saveStore(store);
+    return parsed.name;
   },
 
   async deleteCharacter(characterId: string): Promise<void> {

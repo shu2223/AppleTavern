@@ -5,10 +5,21 @@ import {
 import {
   buildChatCompletionMessages,
   extractTextDeltaFromStreamChunk,
+  extractTextFromCompletionResponse,
 } from '../domain/promptBuilder.ts';
+import {
+  createDefaultDialoguePreset,
+  isPngBytes,
+  parsePresetFromRaw,
+  parseWorldBookJson,
+  serializePresetToRaw,
+  serializeWorldBookExportJson,
+  serializeWorldBookPayload,
+} from '../domain/nativeCodecs.ts';
 import type {
   AppPreferences,
   CharacterCard,
+  CharacterImportResult,
   ChatMessage,
   ChatSession,
   ChatSummary,
@@ -19,7 +30,6 @@ import type {
   ProviderSourceId,
   ThemeMode,
   WorldBook,
-  WorldBookEntry,
 } from '../domain/types.ts';
 import { DEFAULT_APP_PREFERENCES } from '../domain/types.ts';
 import { previewBridge } from './browserPreviewBridge.ts';
@@ -160,7 +170,7 @@ export function extractClientVersion(raw: unknown): string {
       return rec.pkgVersion.trim();
     }
   }
-  return '1.0.3';
+  return '1.0.4';
 }
 
 async function commitBytes(
@@ -207,11 +217,13 @@ interface RawCharacterDto {
   personality: string;
   scenario: string;
   first_mes: string;
+  mes_example?: string;
   avatar: string;
   fav: boolean;
   date_last_chat: number;
   alternate_greetings?: string[];
   system_prompt?: string;
+  post_history_instructions?: string;
   creator_notes?: string;
   extensions?: Record<string, unknown> | null;
   character_book?: Record<string, unknown> | null;
@@ -237,7 +249,9 @@ export function mapCharacterDto(dto: RawCharacterDto): CharacterCard {
     scenario: dto.scenario || '',
     firstMessage: dto.first_mes || '',
     alternateGreetings: Array.isArray(dto.alternate_greetings) ? dto.alternate_greetings : [],
+    mesExample: dto.mes_example || '',
     systemPrompt: dto.system_prompt || '',
+    postHistoryInstructions: dto.post_history_instructions || '',
     fav: Boolean(dto.fav),
     linkedWorldBook: world,
     avatarUrl: dto.avatar ? `/characters/${encodeURIComponent(dto.avatar)}` : '',
@@ -306,44 +320,6 @@ function mapChatDto(characterId: string, dto: RawChatDto): ChatSession {
     wallpaperUrl: typeof meta.wallpaper_url === 'string' && meta.wallpaper_url ? meta.wallpaper_url : undefined,
     rawMetadata: meta,
   };
-}
-
-function parseWorldBookJson(name: string, rawText: string, enabled: boolean): WorldBook {
-  try {
-    const parsed = JSON.parse(rawText) as { entries?: Record<string, Record<string, unknown>> };
-    const entriesObj = parsed.entries ?? {};
-    const entries: WorldBookEntry[] = Object.entries(entriesObj).map(([uid, e]) => ({
-      uid,
-      keys: Array.isArray(e.key) ? e.key.map(String) : [],
-      content: typeof e.content === 'string' ? e.content : '',
-      constant: Boolean(e.constant),
-      enabled: e.disable === undefined ? true : !Boolean(e.disable),
-    }));
-    return { name, enabled, entries };
-  } catch {
-    return { name, enabled, entries: [] };
-  }
-}
-
-export function serializeWorldBookPayload(book: WorldBook): string {
-  const entries: Record<string, Record<string, unknown>> = {};
-  book.entries.forEach((entry, idx) => {
-    entries[entry.uid || String(idx)] = {
-      uid: idx,
-      key: entry.keys,
-      content: entry.content,
-      constant: entry.constant,
-      disable: !entry.enabled,
-    };
-  });
-  return JSON.stringify(
-    {
-      name: book.name,
-      data: { entries },
-    },
-    null,
-    2,
-  );
 }
 
 interface SillyTavernSettingsEnvelope {
@@ -432,46 +408,6 @@ export function sanitizePreferences(raw: unknown): AppPreferences {
   };
 }
 
-function extractPresetSystemPrompt(raw: Record<string, unknown>): string {
-  if (typeof raw.system_prompt === 'string') {
-    return raw.system_prompt;
-  }
-  if (Array.isArray(raw.prompts)) {
-    const main = raw.prompts.find(
-      (p) => p && typeof p === 'object' && (p as Record<string, unknown>).identifier === 'main',
-    ) as Record<string, unknown> | undefined;
-    if (main && typeof main.content === 'string') {
-      return main.content;
-    }
-  }
-  return '';
-}
-
-function buildPresetFromRaw(
-  name: string,
-  raw: Record<string, unknown>,
-  activePresetName: string,
-): DialoguePreset {
-  return {
-    name,
-    systemPrompt: extractPresetSystemPrompt(raw),
-    temperature:
-      typeof raw.temperature === 'number' && Number.isFinite(raw.temperature)
-        ? raw.temperature
-        : 0.85,
-    maxTokens:
-      typeof raw.openai_max_tokens === 'number' && Number.isFinite(raw.openai_max_tokens)
-        ? raw.openai_max_tokens
-        : 1200,
-    contextTurns:
-      typeof raw.openai_max_context === 'number' && Number.isFinite(raw.openai_max_context)
-        ? Math.min(60, Math.max(4, Math.round(raw.openai_max_context / 256)))
-        : 24,
-    isDefault: name === activePresetName,
-    rawJson: raw,
-  };
-}
-
 function extractPersonaDescription(raw: unknown): string {
   if (typeof raw === 'string') return raw;
   if (raw && typeof raw === 'object') {
@@ -555,12 +491,11 @@ async function saveSecretForSource(
 
 const activeStreams = new Map<string, AbortController>();
 
-async function deliverBytesViaShareSheet(
+async function stageBytes(
   kind: string,
   preferredExtension: string,
-  fileName: string,
   bytes: Uint8Array,
-): Promise<boolean> {
+): Promise<string> {
   const staged = await invoke<{ file_path: string; chunk_size?: number }>('stage_file_begin', {
     dto: {
       kind,
@@ -588,14 +523,132 @@ async function deliverBytesViaShareSheet(
       filePath: staged.file_path,
       expectedSize: bytes.byteLength,
     });
+    return staged.file_path;
+  } catch (err) {
+    await invoke('stage_file_discard', { filePath: staged.file_path }).catch(() => {});
+    throw err;
+  }
+}
+
+async function deliverBytesViaShareSheet(
+  kind: string,
+  preferredExtension: string,
+  fileName: string,
+  bytes: Uint8Array,
+): Promise<boolean> {
+  const stagedPath = await stageBytes(kind, preferredExtension, bytes);
+  try {
     const delivery = await invoke<{ delivered?: boolean } | null>('deliver_staged_file', {
-      path: staged.file_path,
+      path: stagedPath,
       fileName,
     });
     return Boolean(delivery?.delivered);
   } finally {
-    await invoke('stage_file_discard', { filePath: staged.file_path }).catch(() => {});
+    await invoke('stage_file_discard', { filePath: stagedPath }).catch(() => {});
   }
+}
+
+function triggerBrowserDownload(fileName: string, content: string, mime = 'application/json'): boolean {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  a.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return true;
+}
+
+interface RawLorebookAdoptionDto {
+  status?: 'none' | 'linked' | 'decision' | 'failed';
+  world?: string;
+  target?: string;
+  can_update?: boolean;
+  token?: string;
+}
+
+function mapImportCharacterResponse(res: {
+  character: RawCharacterDto;
+  lorebook?: RawLorebookAdoptionDto;
+}): CharacterImportResult {
+  const character = mapCharacterDto(res.character);
+  const lb = res.lorebook;
+  if (lb?.status === 'linked' && lb.world) {
+    return {
+      character: { ...character, linkedWorldBook: character.linkedWorldBook || lb.world },
+      linkedLorebook: lb.world,
+    };
+  }
+  if (lb?.status === 'decision' && lb.world && lb.target && lb.token) {
+    return {
+      character,
+      lorebookDecision: {
+        world: lb.world,
+        target: lb.target,
+        canUpdate: Boolean(lb.can_update),
+        token: lb.token,
+      },
+    };
+  }
+  return { character };
+}
+
+export function buildChatCompletionRequestDto(params: {
+  connection: ModelConnectionProfile;
+  preset: DialoguePreset;
+  messages: unknown[];
+}): Record<string, unknown> {
+  const { connection: conn, preset, messages } = params;
+  const dto: Record<string, unknown> = {
+    chat_completion_source: conn.source,
+    custom_api_format: conn.source === 'custom' ? 'openai_compat' : '',
+    model: conn.model,
+    custom_url: conn.source === 'custom' ? (conn.customUrl ?? '') : '',
+    secret_id: conn.secretId ?? null,
+    messages,
+    temperature: preset.temperature,
+    max_tokens: preset.maxTokens,
+    stream: preset.stream,
+  };
+
+  if (Number.isFinite(preset.topP) && preset.topP < 1) {
+    dto.top_p = preset.topP;
+  }
+  if (Number.isFinite(preset.topK) && preset.topK > 0) {
+    dto.top_k = Math.round(preset.topK);
+  }
+  if (Number.isFinite(preset.minP) && preset.minP > 0) {
+    dto.min_p = preset.minP;
+  }
+  if (Number.isFinite(preset.topA) && preset.topA > 0) {
+    dto.top_a = preset.topA;
+  }
+  if (Number.isFinite(preset.frequencyPenalty) && preset.frequencyPenalty !== 0) {
+    dto.frequency_penalty = preset.frequencyPenalty;
+  }
+  if (Number.isFinite(preset.presencePenalty) && preset.presencePenalty !== 0) {
+    dto.presence_penalty = preset.presencePenalty;
+  }
+  if (Number.isFinite(preset.repetitionPenalty) && preset.repetitionPenalty !== 1) {
+    dto.repetition_penalty = preset.repetitionPenalty;
+  }
+  if (Number.isFinite(preset.seed) && preset.seed >= 0) {
+    dto.seed = Math.round(preset.seed);
+  }
+  if (preset.stopStrings.length > 0) {
+    dto.stop = preset.stopStrings;
+  }
+  if (preset.reasoningEffort.trim()) {
+    dto.reasoning_effort = preset.reasoningEffort.trim();
+  }
+  if (preset.customIncludeBody.trim()) {
+    dto.custom_include_body = preset.customIncludeBody.trim();
+  }
+  if (preset.customExcludeBody.trim()) {
+    dto.custom_exclude_body = preset.customExcludeBody.trim();
+  }
+
+  return dto;
 }
 
 export const hostBridge = {
@@ -627,7 +680,7 @@ export const hostBridge = {
         characters?: RawCharacterDto[];
       }>('get_bootstrap_metadata'),
       invoke<RawCharacterDto[]>('get_all_characters', { shallow: false }).catch(() => null),
-      invoke<unknown>('get_client_version').catch(() => '1.0.3'),
+      invoke<unknown>('get_client_version').catch(() => '1.0.4'),
       loadSettingsEnvelope(),
       invoke<string[]>('list_presets', { apiId: 'openai' }).catch((): string[] => []),
       invoke<unknown>('list_world_info').catch((): unknown => []),
@@ -776,7 +829,7 @@ export const hostBridge = {
       presetNames.map(async (name) => {
         const fromEnvelope = envelopePresetMap.get(name);
         if (fromEnvelope) {
-          return buildPresetFromRaw(name, fromEnvelope, preferences.activePresetName);
+          return parsePresetFromRaw(name, fromEnvelope, preferences.activePresetName);
         }
         const restored = await invoke<{ isDefault: boolean; preset?: Record<string, unknown> }>(
           'restore_preset',
@@ -785,19 +838,12 @@ export const hostBridge = {
           isDefault: false,
           preset: {},
         }));
-        return buildPresetFromRaw(name, restored.preset ?? {}, preferences.activePresetName);
+        return parsePresetFromRaw(name, restored.preset ?? {}, preferences.activePresetName);
       }),
     );
 
     if (presets.length === 0) {
-      presets.push({
-        name: '默认对话预设',
-        systemPrompt: '请自然、细腻地扮演 {{char}}，与 {{user}} 进行一对一沉浸式对话。',
-        temperature: 0.85,
-        maxTokens: 1200,
-        contextTurns: 24,
-        isDefault: true,
-      });
+      presets.push(createDefaultDialoguePreset());
     } else if (!presets.some((p) => p.isDefault)) {
       presets[0].isDefault = true;
     }
@@ -962,6 +1008,8 @@ export const hostBridge = {
       personality: card.personality,
       scenario: card.scenario,
       first_mes: card.firstMessage,
+      mes_example: card.mesExample,
+      post_history_instructions: card.postHistoryInstructions,
       creator_notes: card.tagline,
       fav: card.fav,
       extensions: {
@@ -977,7 +1025,9 @@ export const hostBridge = {
         scenario: card.scenario,
         first_mes: card.firstMessage,
         alternate_greetings: card.alternateGreetings,
+        mes_example: card.mesExample,
         system_prompt: card.systemPrompt,
+        post_history_instructions: card.postHistoryInstructions,
         creator_notes: card.tagline,
         extensions: {
           ...existingDataExt,
@@ -1011,21 +1061,89 @@ export const hostBridge = {
     return mapCharacterDto(created);
   },
 
-  async importCharacterFromPicker(): Promise<CharacterCard | null> {
-    if (!isTauriRuntime()) return null;
+  async importCharactersFromPicker(): Promise<CharacterImportResult[]> {
+    if (!isTauriRuntime()) return [];
     const picked = await invoke<Array<{ path: string; name: string }> | null>(
       'pick_import_files',
-      { kind: 'character-card', multiple: false },
+      { kind: 'character-card', multiple: true },
     );
-    if (!picked || picked.length === 0) return null;
-    const file = picked[0];
-    const res = await invoke<{ character: RawCharacterDto }>('import_character', {
+    if (!picked || picked.length === 0) return [];
+    const results: CharacterImportResult[] = [];
+    for (const file of picked) {
+      const res = await invoke<{
+        character: RawCharacterDto;
+        lorebook?: RawLorebookAdoptionDto;
+      }>('import_character', {
+        dto: {
+          file_path: file.path,
+          preserve_file_name: null,
+        },
+      });
+      results.push(mapImportCharacterResponse(res));
+    }
+    return results;
+  },
+
+  async importCharactersFromFiles(files: File[]): Promise<CharacterImportResult[]> {
+    if (files.length === 0) return [];
+    if (!isTauriRuntime()) {
+      const results: CharacterImportResult[] = [];
+      for (const file of files) {
+        results.push(await previewBridge.importCharacterFromFile(file));
+      }
+      return results;
+    }
+
+    const results: CharacterImportResult[] = [];
+    for (const file of files) {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const lowerName = file.name.toLowerCase();
+      let ext: 'png' | 'json';
+      if (isPngBytes(bytes)) {
+        ext = 'png';
+      } else if (lowerName.endsWith('.json')) {
+        ext = 'json';
+      } else if (file.type.startsWith('image/') || /\.(jpe?g|heic|heif|webp)$/i.test(lowerName)) {
+        throw new Error(
+          `「${file.name || '所选图片'}」已被相册压缩转存，角色卡内嵌数据已丢失。请使用「从文件导入」选取原图。`,
+        );
+      } else {
+        throw new Error(`「${file.name || '所选文件'}」不是有效的角色卡原图或设定文件`);
+      }
+
+      const stagedPath = await stageBytes('character-card', ext, bytes);
+      try {
+        const res = await invoke<{
+          character: RawCharacterDto;
+          lorebook?: RawLorebookAdoptionDto;
+        }>('import_character', {
+          dto: {
+            file_path: stagedPath,
+            preserve_file_name: null,
+          },
+        });
+        results.push(mapImportCharacterResponse(res));
+      } finally {
+        await invoke('stage_file_discard', { filePath: stagedPath }).catch(() => {});
+      }
+    }
+    return results;
+  },
+
+  async resolveCharacterLorebookAdoption(
+    characterId: string,
+    choice: 'adopt' | 'update',
+    token: string,
+  ): Promise<{ world?: string }> {
+    if (!isTauriRuntime()) return {};
+    const res = await invoke<RawLorebookAdoptionDto>('resolve_character_lorebook_adoption', {
       dto: {
-        file_path: file.path,
-        preserve_file_name: file.name,
+        name: normalizeCharacterStem(characterId),
+        choice,
+        token,
       },
     });
-    return mapCharacterDto(res.character);
+    return { world: res.world };
   },
 
   async exportCharacter(characterId: string): Promise<boolean> {
@@ -1046,14 +1164,7 @@ export const hostBridge = {
       : `${cleanedName}.jsonl`;
 
     if (!isTauriRuntime()) {
-      const blob = new Blob([content], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = safeName;
-      a.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      return true;
+      return triggerBrowserDownload(safeName, content);
     }
 
     return deliverBytesViaShareSheet('chat-export', 'jsonl', safeName, encodeUtf8(content));
@@ -1081,6 +1192,39 @@ export const hostBridge = {
     );
   },
 
+  async importWorldBookFromFile(file: File): Promise<string> {
+    if (!isTauriRuntime()) {
+      return previewBridge.importWorldBookFromFile(file);
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const ext = isPngBytes(bytes) ? 'png' : 'json';
+    const stagedPath = await stageBytes('worldinfo-import', ext, bytes);
+    try {
+      const res = await invoke<{ name: string }>('import_world_info', {
+        dto: {
+          file_path: stagedPath,
+          original_filename: file.name || `world.${ext}`,
+          converted_data: null,
+        },
+      });
+      return res.name;
+    } finally {
+      await invoke('stage_file_discard', { filePath: stagedPath }).catch(() => {});
+    }
+  },
+
+  async exportWorldBook(book: WorldBook): Promise<boolean> {
+    const content = serializeWorldBookExportJson(book);
+    const cleanedName = book.name.replace(/[/\\]+/g, '-').trim() || 'world';
+    const safeName = cleanedName.toLowerCase().endsWith('.json')
+      ? cleanedName
+      : `${cleanedName}.json`;
+    if (!isTauriRuntime()) {
+      return triggerBrowserDownload(safeName, content);
+    }
+    return deliverBytesViaShareSheet('worldinfo-export', 'json', safeName, encodeUtf8(content));
+  },
+
   async deleteWorldBook(name: string): Promise<void> {
     if (!isTauriRuntime()) return previewBridge.deleteWorldBook(name);
     await invoke('delete_world_info', { dto: { name } });
@@ -1088,13 +1232,7 @@ export const hostBridge = {
 
   async savePreset(preset: DialoguePreset): Promise<void> {
     if (!isTauriRuntime()) return previewBridge.savePreset(preset);
-    const merged = {
-      ...(preset.rawJson ?? {}),
-      system_prompt: preset.systemPrompt,
-      temperature: preset.temperature,
-      openai_max_tokens: preset.maxTokens,
-      openai_max_context: preset.contextTurns * 256,
-    };
+    const merged = serializePresetToRaw(preset);
     await invoke('save_preset', {
       dto: {
         name: preset.name,
@@ -1102,6 +1240,18 @@ export const hostBridge = {
         preset_json: JSON.stringify(merged, null, 2),
       },
     });
+  },
+
+  async exportPreset(preset: DialoguePreset): Promise<boolean> {
+    const content = JSON.stringify(serializePresetToRaw(preset), null, 2);
+    const cleanedName = preset.name.replace(/[/\\]+/g, '-').trim() || 'preset';
+    const safeName = cleanedName.toLowerCase().endsWith('.json')
+      ? cleanedName
+      : `${cleanedName}.json`;
+    if (!isTauriRuntime()) {
+      return triggerBrowserDownload(safeName, content);
+    }
+    return deliverBytesViaShareSheet('preset-export', 'json', safeName, encodeUtf8(content));
   },
 
   async deletePreset(name: string): Promise<void> {
@@ -1315,19 +1465,28 @@ export const hostBridge = {
         messages: params.messages,
       });
 
+      const dto = buildChatCompletionRequestDto({
+        connection: conn,
+        preset: params.preset,
+        messages: wireMessages,
+      });
+
+      if (!params.preset.stream) {
+        const res = await invoke<unknown>('generate_chat_completion', {
+          dto,
+          requestId: streamId,
+          locale: 'zh-CN',
+        });
+        const fullText = extractTextFromCompletionResponse(res);
+        if (fullText) {
+          params.onDelta(fullText);
+        }
+        return { streamId, fullText, cancelled: controller.signal.aborted };
+      }
+
       await invoke('start_chat_completion_stream', {
         streamId,
-        dto: {
-          chat_completion_source: conn.source,
-          custom_api_format: conn.source === 'custom' ? 'openai_compat' : '',
-          model: conn.model,
-          custom_url: conn.source === 'custom' ? (conn.customUrl ?? '') : '',
-          secret_id: conn.secretId ?? null,
-          messages: wireMessages,
-          temperature: params.preset.temperature,
-          max_tokens: params.preset.maxTokens,
-          stream: true,
-        },
+        dto,
         locale: 'zh-CN',
       });
 
@@ -1478,9 +1637,9 @@ export const hostBridge = {
     if (!isTauriRuntime()) {
       return {
         hasUpdate: false,
-        currentVersion: '1.0.3',
-        latestVersion: '1.0.3',
-        releaseName: '苹果酒馆 v1.0.3',
+        currentVersion: '1.0.4',
+        latestVersion: '1.0.4',
+        releaseName: '苹果酒馆 v1.0.4',
         releaseNotes: '当前为预览模式，正式包内会直接连接发布仓库拉取最新苹果安装包。',
         htmlUrl: 'https://github.com/shu2223/AppleTavern/releases/latest',
       };

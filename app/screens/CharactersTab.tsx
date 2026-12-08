@@ -8,15 +8,17 @@ import {
 } from '../components/ApplePrimitives.tsx';
 import { CharacterEditorSheet } from '../components/CharacterEditorSheet.tsx';
 import {
+  ImportIcon,
   PencilIcon,
   PersonGridIcon,
+  PhotoIcon,
   PlusIcon,
   ShareIcon,
   StarIcon,
   TrashIcon,
 } from '../components/Icons.tsx';
 import { formatHostError, hostBridge } from '../bridge/hostBridge.ts';
-import type { CharacterCard } from '../domain/types.ts';
+import type { CharacterCard, CharacterImportResult } from '../domain/types.ts';
 import { useApp } from '../state/AppContext.tsx';
 
 export function CharactersTab() {
@@ -26,7 +28,9 @@ export function CharactersTab() {
     openChat,
     saveCharacter,
     deleteCharacter,
-    importCharacterFromPicker,
+    importCharactersFromPicker,
+    importCharactersFromFiles,
+    resolveCharacterLorebookAdoption,
     showToast,
   } = useApp();
 
@@ -38,6 +42,10 @@ export function CharactersTab() {
   const [editingChar, setEditingChar] = useState<CharacterCard | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<CharacterCard | null>(null);
+  const [pendingDecisions, setPendingDecisions] = useState<
+    Array<{ characterId: string; characterName: string; decision: NonNullable<CharacterImportResult['lorebookDecision']> }>
+  >([]);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const longPressTimer = useRef<number | null>(null);
   const longPressedRef = useRef(false);
   const touchOriginRef = useRef<{ x: number; y: number } | null>(null);
@@ -75,6 +83,36 @@ export function CharactersTab() {
   useEffect(() => {
     return () => cancelLongPress();
   }, []);
+
+  const queueLorebookDecisions = (results: CharacterImportResult[]) => {
+    const items = results
+      .filter((r): r is CharacterImportResult & { lorebookDecision: NonNullable<CharacterImportResult['lorebookDecision']> } =>
+        Boolean(r.lorebookDecision),
+      )
+      .map((r) => ({
+        characterId: r.character.id,
+        characterName: r.character.name,
+        decision: r.lorebookDecision,
+      }));
+    if (items.length > 0) {
+      setPendingDecisions((prev) => [...prev, ...items]);
+    }
+  };
+
+  const handleImportFromPicker = async () => {
+    const results = await importCharactersFromPicker();
+    queueLorebookDecisions(results);
+  };
+
+  const handleFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const list = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (list.length === 0) return;
+    const results = await importCharactersFromFiles(list);
+    queueLorebookDecisions(results);
+  };
+
+  const activeDecision = pendingDecisions[0] ?? null;
 
   return (
     <div className="tab-viewport">
@@ -127,16 +165,25 @@ export function CharactersTab() {
             <p className="empty-state-desc">
               {filter === 'fav'
                 ? '长按任意角色卡片即可加入收藏。'
-                : '可以从苹果文件导入角色卡，或者手动新建一位专属角色。'}
+                : '可以直接导入内嵌设定的角色卡图片，或从「文件」批量导入与手动新建。'}
             </p>
             {filter === 'all' && (
-              <button
-                type="button"
-                className="apple-btn-primary"
-                onClick={() => setAddMenuOpen(true)}
-              >
-                添加第一位角色
-              </button>
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+                <button
+                  type="button"
+                  className="apple-btn-primary"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  导入角色卡图片
+                </button>
+                <button
+                  type="button"
+                  className="apple-btn-plain"
+                  onClick={() => setAddMenuOpen(true)}
+                >
+                  从文件导入或手动新建
+                </button>
+              </div>
             )}
           </div>
         ) : (
@@ -216,18 +263,33 @@ export function CharactersTab() {
         )}
       </div>
 
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/png,image/*,.png,.json"
+        multiple
+        style={{ display: 'none' }}
+        onChange={(e) => void handleFilesSelected(e)}
+      />
+
       <ContextMenu
         open={addMenuOpen}
         onClose={() => setAddMenuOpen(false)}
         items={[
           {
-            label: '从苹果文件导入角色卡',
-            icon: <ShareIcon size={17} />,
-            onSelect: () => void importCharacterFromPicker(),
+            label: '导入角色卡图片（相册 / 图片）',
+            icon: <PhotoIcon size={17} />,
+            onSelect: () => fileInputRef.current?.click(),
+          },
+          {
+            label: '从「文件」批量导入角色卡',
+            icon: <ImportIcon size={17} />,
+            onSelect: () => void handleImportFromPicker(),
           },
           {
             label: '手动新建角色',
             icon: <PlusIcon size={17} />,
+            dividerBefore: true,
             onSelect: () => {
               setEditingChar(null);
               setEditorOpen(true);
@@ -287,6 +349,40 @@ export function CharactersTab() {
         open={editorOpen}
         character={editingChar}
         onClose={() => setEditorOpen(false)}
+      />
+
+      <AlertDialog
+        open={Boolean(activeDecision)}
+        title="角色卡附带了世界书"
+        message={
+          activeDecision
+            ? `角色「${activeDecision.characterName}」内嵌了世界书「${activeDecision.decision.world}」，但本地已存在同名世界书「${activeDecision.decision.target}」。要如何处理？`
+            : ''
+        }
+        confirmLabel={activeDecision?.decision.canUpdate ? '覆盖更新已有世界书' : '另存为新世界书'}
+        cancelLabel={activeDecision?.decision.canUpdate ? '另存为新世界书' : '跳过'}
+        onCancel={() => {
+          const item = activeDecision;
+          setPendingDecisions((prev) => prev.slice(1));
+          if (item && item.decision.canUpdate) {
+            void resolveCharacterLorebookAdoption(
+              item.characterId,
+              'adopt',
+              item.decision.token,
+            );
+          }
+        }}
+        onConfirm={() => {
+          const item = activeDecision;
+          setPendingDecisions((prev) => prev.slice(1));
+          if (item) {
+            void resolveCharacterLorebookAdoption(
+              item.characterId,
+              item.decision.canUpdate ? 'update' : 'adopt',
+              item.decision.token,
+            );
+          }
+        }}
       />
 
       <AlertDialog

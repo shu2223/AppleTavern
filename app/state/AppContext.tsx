@@ -10,9 +10,11 @@ import {
   type SetStateAction,
 } from 'react';
 import { formatHostError, hostBridge } from '../bridge/hostBridge.ts';
+import { parseImportedPresetJson } from '../domain/nativeCodecs.ts';
 import type {
   AppPreferences,
   CharacterCard,
+  CharacterImportResult,
   ChatSession,
   ChatSummary,
   DialoguePreset,
@@ -56,10 +58,18 @@ interface AppContextValue {
   deleteChatSummary: (characterId: string, fileName: string) => Promise<void>;
   saveCharacter: (card: CharacterCard) => Promise<CharacterCard>;
   deleteCharacter: (characterId: string) => Promise<void>;
-  importCharacterFromPicker: () => Promise<void>;
+  importCharactersFromPicker: () => Promise<CharacterImportResult[]>;
+  importCharactersFromFiles: (files: File[]) => Promise<CharacterImportResult[]>;
+  resolveCharacterLorebookAdoption: (
+    characterId: string,
+    choice: 'adopt' | 'update',
+    token: string,
+  ) => Promise<void>;
   saveWorldBook: (book: WorldBook) => Promise<void>;
+  importWorldBookFiles: (files: File[]) => Promise<string[]>;
   deleteWorldBook: (name: string) => Promise<void>;
   savePreset: (preset: DialoguePreset, previousName?: string) => Promise<void>;
+  importPresetFiles: (files: File[]) => Promise<DialoguePreset[]>;
   deletePreset: (name: string) => Promise<void>;
   savePersonas: (next: PersonaItem[]) => Promise<void>;
   saveConnection: (conn: ModelConnectionProfile, apiKeyPlain?: string) => Promise<void>;
@@ -73,7 +83,7 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
-  const [version, setVersion] = useState('1.0.3');
+  const [version, setVersion] = useState('1.0.4');
   const [activeTab, setActiveTab] = useState<RootTab>('chats');
   const [preferences, setPreferences] = useState<AppPreferences>(DEFAULT_APP_PREFERENCES);
   const [characters, setCharacters] = useState<CharacterCard[]>([]);
@@ -282,17 +292,72 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [refreshAll, showToast],
   );
 
-  const importCharacterFromPicker = useCallback(async () => {
-    try {
-      const card = await hostBridge.importCharacterFromPicker();
-      if (card) {
-        await refreshAll();
-        showToast(`已导入角色「${card.name}」`);
+  const summarizeCharacterImports = useCallback(
+    (results: CharacterImportResult[]) => {
+      if (results.length === 0) return;
+      if (results.length === 1) {
+        const one = results[0];
+        const wbTip = one.linkedLorebook ? `（并已关联内置世界书「${one.linkedLorebook}」）` : '';
+        showToast(`已导入角色「${one.character.name}」${wbTip}`);
+      } else {
+        showToast(`已成功导入 ${results.length} 位角色`);
       }
+    },
+    [showToast],
+  );
+
+  const importCharactersFromPicker = useCallback(async (): Promise<CharacterImportResult[]> => {
+    try {
+      const results = await hostBridge.importCharactersFromPicker();
+      if (results.length > 0) {
+        await refreshAll();
+        summarizeCharacterImports(results);
+      }
+      return results;
     } catch (err) {
       showToast(formatHostError(err, '导入角色失败'), true);
+      return [];
     }
-  }, [refreshAll, showToast]);
+  }, [refreshAll, showToast, summarizeCharacterImports]);
+
+  const importCharactersFromFiles = useCallback(
+    async (files: File[]): Promise<CharacterImportResult[]> => {
+      if (files.length === 0) return [];
+      try {
+        const results = await hostBridge.importCharactersFromFiles(files);
+        if (results.length > 0) {
+          await refreshAll();
+          summarizeCharacterImports(results);
+        }
+        return results;
+      } catch (err) {
+        showToast(formatHostError(err, '导入角色失败'), true);
+        return [];
+      }
+    },
+    [refreshAll, showToast, summarizeCharacterImports],
+  );
+
+  const resolveCharacterLorebookAdoption = useCallback(
+    async (characterId: string, choice: 'adopt' | 'update', token: string) => {
+      try {
+        const res = await hostBridge.resolveCharacterLorebookAdoption(characterId, choice, token);
+        await refreshAll();
+        if (res.world) {
+          showToast(
+            choice === 'update'
+              ? `已用角色卡更新世界书「${res.world}」`
+              : `已另存为新世界书「${res.world}」`,
+          );
+        } else {
+          showToast('已处理角色附带世界书');
+        }
+      } catch (err) {
+        showToast(formatHostError(err, '处理附带世界书失败'), true);
+      }
+    },
+    [refreshAll, showToast],
+  );
 
   const saveWorldBook = useCallback(
     async (book: WorldBook) => {
@@ -304,6 +369,30 @@ export function AppProvider({ children }: { children: ReactNode }) {
       await refreshAll();
     },
     [refreshAll, updatePreferences],
+  );
+
+  const importWorldBookFiles = useCallback(
+    async (files: File[]): Promise<string[]> => {
+      if (files.length === 0) return [];
+      const importedNames: string[] = [];
+      for (const file of files) {
+        const name = await hostBridge.importWorldBookFromFile(file);
+        importedNames.push(name);
+      }
+      if (importedNames.length > 0) {
+        const enabledSet = new Set(preferencesRef.current.enabledWorldBooks);
+        for (const name of importedNames) enabledSet.add(name);
+        await updatePreferences({ enabledWorldBooks: [...enabledSet] });
+        await refreshAll();
+        showToast(
+          importedNames.length === 1
+            ? `已导入并启用世界书「${importedNames[0]}」`
+            : `已导入并启用 ${importedNames.length} 本世界书`,
+        );
+      }
+      return importedNames;
+    },
+    [refreshAll, showToast, updatePreferences],
   );
 
   const deleteWorldBook = useCallback(
@@ -333,6 +422,33 @@ export function AppProvider({ children }: { children: ReactNode }) {
       await refreshAll();
     },
     [refreshAll, updatePreferences],
+  );
+
+  const importPresetFiles = useCallback(
+    async (files: File[]): Promise<DialoguePreset[]> => {
+      if (files.length === 0) return [];
+      const existingNames = presets.map((p) => p.name);
+      const imported: DialoguePreset[] = [];
+      for (const file of files) {
+        const text = await file.text();
+        const parsed = parseImportedPresetJson(file.name, text, existingNames);
+        existingNames.push(parsed.name);
+        await hostBridge.savePreset(parsed);
+        imported.push(parsed);
+      }
+      if (imported.length > 0) {
+        const last = imported[imported.length - 1];
+        await updatePreferences({ activePresetName: last.name });
+        await refreshAll();
+        showToast(
+          imported.length === 1
+            ? `已导入并启用预设「${last.name}」`
+            : `已导入 ${imported.length} 套预设，当前已启用「${last.name}」`,
+        );
+      }
+      return imported;
+    },
+    [presets, refreshAll, showToast, updatePreferences],
   );
 
   const deletePreset = useCallback(
@@ -420,10 +536,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
         deleteChatSummary,
         saveCharacter,
         deleteCharacter,
-        importCharacterFromPicker,
+        importCharactersFromPicker,
+        importCharactersFromFiles,
+        resolveCharacterLorebookAdoption,
         saveWorldBook,
+        importWorldBookFiles,
         deleteWorldBook,
         savePreset,
+        importPresetFiles,
         deletePreset,
         savePersonas,
         saveConnection,

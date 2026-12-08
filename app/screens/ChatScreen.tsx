@@ -60,7 +60,9 @@ export function ChatScreen() {
       scenario: '',
       firstMessage: '',
       alternateGreetings: [],
+      mesExample: '',
       systemPrompt: '',
+      postHistoryInstructions: '',
       fav: false,
       linkedWorldBook: '',
       avatarUrl: '',
@@ -153,7 +155,12 @@ export function ChatScreen() {
     const preset =
       presets.find((p) => p.name === (session.presetName || preferences.activePresetName)) ??
       presets[0];
-    const activeWbNames = new Set(session.worldBooks ?? preferences.enabledWorldBooks);
+    const activeWbNames = new Set(
+      session.worldBooks ?? [
+        ...preferences.enabledWorldBooks,
+        ...(character.linkedWorldBook ? [character.linkedWorldBook] : []),
+      ],
+    );
     const activeWorldBooks = worldBooks.map((wb) => ({
       ...wb,
       enabled: activeWbNames.has(wb.name),
